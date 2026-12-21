@@ -8,6 +8,8 @@ import { el, fmtTime, fmtDuration, fmtDistance, minutesUntil, toast, STATUS_TEXT
 import { renderMap } from "./map.js";
 import * as notify from "./notify.js";
 import { localAnswer } from "./answers.js";
+import { roll, buzz } from "./fx.js";
+import { startTrip, resumeTrip, wireTrip, streak, minutesWonThisWeek } from "./trip.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -18,6 +20,15 @@ const CAMPUSES = [
   { label: "BCIT Burnaby", address: "3700 Willingdon Ave, Burnaby", lat: 49.2502, lon: -123.0019 },
 ];
 
+// Places students go between classes. Shown when adding a stop to the day.
+const DAY_STOPS = [
+  { label: "IKB Library", address: "Irving K. Barber Learning Centre, UBC", lat: 49.2676, lon: -123.2526 },
+  { label: "Koerner Library", address: "1958 Main Mall, UBC", lat: 49.2665, lon: -123.255 },
+  { label: "Woodward Library", address: "2198 Health Sciences Mall, UBC", lat: 49.2645, lon: -123.2478 },
+  { label: "AMS Nest", address: "6133 University Blvd, UBC", lat: 49.2666, lon: -123.2497 },
+  { label: "UBC Rec Centre", address: "6000 Student Union Blvd, UBC", lat: 49.2683, lon: -123.2475 },
+];
+
 const state = {
   name: null,
   places: {},            // kind -> place
@@ -26,13 +37,50 @@ const state = {
   to: null,
   targetMode: "event",   // event | time | none
   targetTime: null,      // "HH:MM" for mode=time
-  events: JSON.parse(sessionStorage.getItem("events") || "[]"),
+  events: [],             // merged from every source below
+  sources: {
+    google: JSON.parse(sessionStorage.getItem("events") || "[]"),
+    feeds: [],
+    file: JSON.parse(localStorage.getItem("fileEvents") || "[]"),
+  },
+  feeds: [],             // subscribed calendar links (server side, URL never returned)
+  exam: sessionStorage.getItem("exam") === "1",
+  chain: loadChain(),    // stops after class: [{label, lat, lon, until: "HH:MM"}]
+  dayLegs: null,
+  dayLoading: false,
   plan: null,
   selectedTrip: null,    // trip_id the student tapped, overrides the recommendation
   loading: false,
   error: null,
   fetchedAt: 0,
 };
+
+/* ================= Day chain + calendars ================= */
+
+function loadChain() {
+  try {
+    const c = JSON.parse(localStorage.getItem("chain"));
+    return c && c.date === new Date().toLocaleDateString("en-CA") ? c.stops : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveChain() {
+  localStorage.setItem("chain", JSON.stringify({ date: new Date().toLocaleDateString("en-CA"), stops: state.chain }));
+}
+
+/** Merge every calendar source, newest wins on duplicates (same title and start). */
+function mergeEvents() {
+  const seen = new Map();
+  for (const e of [...state.sources.file, ...state.sources.feeds, ...state.sources.google]) {
+    seen.set(`${e.title}|${new Date(e.start).getTime()}`, e);
+  }
+  state.events = [...seen.values()]
+    .filter((e) => new Date(e.end || e.start).getTime() > Date.now() - 3600e3)
+    .sort((a, b) => new Date(a.start) - new Date(b.start));
+}
+mergeEvents();
 
 /* ================= Boot ================= */
 
@@ -86,6 +134,7 @@ async function onGoogleCredential(response) {
 
 async function loadAccount() {
   const me = await api.me();
+  loadFeeds();
   state.name = me.name;
   state.prefs = me.preferences;
   state.places = Object.fromEntries(me.places.map((p) => [p.kind, p]));
@@ -100,7 +149,8 @@ async function startDemo() {
   state.from = state.places.home;
   state.to = state.places.school;
   state.prefs = JSON.parse(localStorage.getItem("demoPrefs") || "null") || state.prefs;
-  state.events = demoEvents();
+  state.sources.google = demoEvents();
+  mergeEvents();
   showApp();
 }
 
@@ -112,9 +162,8 @@ function demoEvents() {
     return d.toISOString();
   };
   return [
-    { title: "CPSC 310 · Lecture", start: at(70), location: "ICICS X150" },
-    { title: "Study group", start: at(190), location: "Irving K. Barber Library" },
-    { title: "MATH 200 · Tutorial", start: at(290), location: "Mathematics 100" },
+    { title: "CPSC 310 · Lecture", start: at(70), end: at(150), location: "ICICS X150", source: "sample" },
+    { title: "MATH 200 · Tutorial", start: at(290), end: at(340), location: "Mathematics 100", source: "sample" },
   ];
 }
 
@@ -132,10 +181,12 @@ function showApp() {
   $("settings-btn").hidden = false;
   $("signout-btn").hidden = false;
   $("signout-btn").textContent = session.demo ? "Exit demo" : "Sign out";
-  $("calendar-btn").hidden = session.demo;
+  $("calendar-btn").hidden = false;
+  $("exam-btn").setAttribute("aria-pressed", String(state.exam));
   renderTrip();
   renderDay();
   refreshPlan();
+  resumeTrip(tripHandlers());
 }
 
 /* ================= Plan ================= */
@@ -163,6 +214,8 @@ function nextEvent() {
     .sort((a, b) => new Date(a.start) - new Date(b.start))[0] || null;
 }
 
+const effectiveBuffer = () => (state.exam ? Math.max(15, state.prefs.buffer_min) : state.prefs.buffer_min);
+
 const point = (p) => ({ label: p.label || "", address: p.address || null, lat: p.lat, lon: p.lon });
 
 let inflight = 0;
@@ -180,9 +233,10 @@ async function refreshPlan({ quiet = false } = {}) {
     target_label: target?.label || null,
     board_stop: state.from.board_stop || null,
     alight_stop: state.to.alight_stop || null,
-    buffer_min: state.prefs.buffer_min,
+    buffer_min: effectiveBuffer(),
     walk_pace: state.prefs.walk_pace,
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    exam_mode: state.exam,
   };
   const ticket = ++inflight;
   if (!quiet) {
@@ -199,6 +253,7 @@ async function refreshPlan({ quiet = false } = {}) {
       state.selectedTrip = null;
     }
     notify.track(plan);
+    refreshDay();
   } catch (e) {
     if (ticket !== inflight) return;
     state.error = e.message;
@@ -246,13 +301,14 @@ function renderHero() {
   const opt = currentOption();
   const p = state.plan;
   const kicker = $("hero-kicker"), count = $("countdown"), sub = $("hero-sub"), pill = $("hero-pill");
-  const actions = [$("remind-btn"), $("share-btn")];
+  const actions = [$("remind-btn"), $("share-btn"), $("go-btn")];
   hero.dataset.status = opt?.status || "";
   count.classList.toggle("skeleton", state.loading && !p);
   $("summary").textContent = "";
 
   if (!state.from || !state.to) {
     kicker.textContent = "Let's set up your commute";
+    delete count.dataset.value;
     count.textContent = !state.from ? "Where from?" : "Where to?";
     count.style.fontSize = "clamp(2rem, 6vw, 3rem)";
     sub.replaceChildren("Pick a place, a campus, or use your current location. You can save Home and School for one-tap trips.");
@@ -270,6 +326,7 @@ function renderHero() {
 
   if (!p) {
     kicker.textContent = state.loading ? "Checking live buses" : "Couldn't plan this trip";
+    delete count.dataset.value;
     count.textContent = state.loading ? "--" : "–";
     sub.textContent = state.loading ? "Reading departures, your calendar and the weather." : state.error || "";
     pill.textContent = "";
@@ -284,6 +341,7 @@ function renderHero() {
 
   if (!opt) {
     kicker.textContent = "No buses right now";
+    delete count.dataset.value;
     count.textContent = "–";
     sub.textContent = "Nothing leaves this stop in the next two hours. Try another stop, or check again later.";
     pill.className = "pill missed";
@@ -299,13 +357,16 @@ function renderHero() {
   const picked = state.selectedTrip && state.selectedTrip !== p.recommended?.trip_id;
   kicker.textContent = picked ? "Your pick · leave in" : "Leave in";
   if (left <= 0.5) {
-    count.replaceChildren("Now");
+    roll(count, "Now");
     kicker.textContent = picked ? "Your pick" : "Time to go";
   } else if (left < 60) {
-    count.replaceChildren(String(Math.floor(left)), el("span", { class: "unit" }, "min"));
+    roll(count, String(Math.floor(left)), "min");
   } else {
-    count.replaceChildren(fmtDuration(Math.floor(left)).replace(" min", ""), el("span", { class: "unit" }, "min"));
+    roll(count, fmtDuration(Math.floor(left)).replace(" min", ""), "min");
   }
+  const urgent = left <= 2 && opt.status !== "missed";
+  if (urgent && !hero.classList.contains("urgent")) buzz();
+  hero.classList.toggle("urgent", urgent);
   const srText = left <= 0.5 ? "Leave now" : `Leave in ${fmtDuration(Math.floor(left))}, at ${fmtTime(opt.leave_at)}`;
   if ($("countdown-sr").textContent !== srText) $("countdown-sr").textContent = srText;
 
@@ -332,6 +393,14 @@ function renderHero() {
     ? `Reminder on · ${fmtTime(new Date(new Date(r.leave_at) - r.remind_before * 60000))}`
     : "Remind me";
   rb.setAttribute("aria-pressed", armed ? "true" : "false");
+
+  const s = streak(), won = minutesWonThisWeek();
+  $("stats").hidden = !s && !won;
+  $("stats").replaceChildren(
+    s ? el("span", { class: "streak" }, el("b", {}, String(s)), ` day${s === 1 ? "" : "s"} leaving on time`) : "",
+    won ? el("span", {}, el("b", {}, fmtDuration(won)), " won back this week") : "",
+  );
+  if (state.exam) $("hero-kicker").textContent += " · exam mode";
 
   const age = Math.round((Date.now() - state.fetchedAt) / 1000);
   $("updated").textContent = state.error ? "Offline · retry" : age < 45 ? "Live" : `Updated ${Math.round(age / 60)} min ago`;
@@ -439,22 +508,119 @@ function renderMapCard() {
   });
 }
 
+function homePlace() {
+  return state.places.home || (state.from?.kind === "home" ? state.from : null) || state.from;
+}
+
+/** When the main trip's target ends: the class end, or 50 min after it starts. */
+function targetEnd() {
+  const ev = state.targetMode === "event" ? nextEvent() : null;
+  if (ev) return new Date(ev.end || new Date(ev.start).getTime() + 50 * 60000);
+  const rec = state.plan?.recommended;
+  return rec ? new Date(rec.arrive_at) : null;
+}
+
+function untilDate(hhmm) {
+  const [h, m] = hhmm.split(":").map(Number);
+  const d = new Date();
+  d.setHours(h, m, 0, 0);
+  return d;
+}
+
+let dayTicket = 0;
+async function refreshDay() {
+  const home = homePlace();
+  const end = targetEnd();
+  if (!state.to || !home || !end || (state.to.kind === "home") || (!state.chain.length && !nextEvent())) {
+    state.dayLegs = null;
+    return renderDay();
+  }
+  const points = [state.to, ...state.chain, home];
+  const legs = [];
+  for (let i = 0; i < points.length - 1; i++) {
+    const after = i === 0 ? end : untilDate(state.chain[i - 1].until);
+    legs.push({ origin: point(points[i]), destination: point(points[i + 1]), depart_after: after.toISOString(), label: points[i + 1].label });
+  }
+  const ticket = ++dayTicket;
+  state.dayLoading = true;
+  renderDay();
+  try {
+    const { legs: out } = await api.planDay({
+      legs, buffer_min: effectiveBuffer(), walk_pace: state.prefs.walk_pace,
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    if (ticket === dayTicket) state.dayLegs = out;
+  } catch (e) {
+    if (ticket === dayTicket) state.dayLegs = legs.map((l) => ({ ...l, mode: "error", message: e.message }));
+  } finally {
+    if (ticket === dayTicket) {
+      state.dayLoading = false;
+      renderDay();
+    }
+  }
+}
+
+function legNode(leg) {
+  const icon = (name) => el("span", { class: `leg-icon ${name}`, "aria-hidden": "true" });
+  if (leg.mode === "walk") {
+    return el("li", { class: "leg" }, icon("walk"),
+      el("span", {}, el("b", {}, `Walk ${fmtDuration(leg.walk_min)}`), ` · leave ${fmtTime(leg.leave_at)}, there by ${fmtTime(leg.arrive_at)}`));
+  }
+  if (leg.mode === "bus") {
+    const r = leg.plan.recommended;
+    if (!r) return el("li", { class: "leg" }, icon("none"), el("span", { class: "muted" }, "No bus found for this leg in the next few hours."));
+    return el("li", { class: "leg" }, icon("bus"),
+      el("span", {},
+        el("b", {}, `Leave ${fmtTime(r.leave_at)}`), ` · ${r.route} at ${fmtTime(r.depart_at)} from ${leg.plan.board_stop.name}`,
+        el("span", { class: "sub" }, `Arrive about ${fmtTime(r.arrive_at)}${leg.plan.if_missed ? ` · next ${leg.plan.if_missed.route} at ${fmtTime(leg.plan.if_missed.depart_at)}` : ""}`)));
+  }
+  return el("li", { class: "leg" }, icon("none"), el("span", { class: "muted" }, leg.message || "Couldn't plan this leg."));
+}
+
 function renderDay() {
   const list = $("day");
-  const target = state.targetMode === "event" ? nextEvent() : null;
-  if (!state.events.length) {
-    $("day-meta").textContent = "";
-    list.replaceChildren(el("li", { class: "empty", style: "display:grid" },
-      el("strong", {}, "No calendar connected."),
-      "Connect Google Calendar and the plan will aim for your next class automatically. Or set an arrive-by time above.",
-      !session.demo && el("button", { class: "btn btn-ghost", onclick: connectCalendar }, "Connect calendar (read-only)")));
-    return;
+  const ev = state.targetMode === "event" ? nextEvent() : null;
+  const sources = [state.sources.google.length && (session.demo ? "sample day" : "Google"),
+    state.feeds.length && state.feeds.map((f) => f.label).join(", "),
+    state.sources.file.length && "uploaded file"].filter(Boolean);
+  $("day-meta").textContent = sources.length ? `From ${sources.join(" · ")}` : "";
+
+  if (!state.to) return list.replaceChildren();
+  if (!state.events.length && !state.chain.length) {
+    return list.replaceChildren(el("li", { class: "empty" },
+      el("strong", {}, "Plan your whole day, not just one trip."),
+      "Connect a calendar (Google, Apple, Outlook or Canvas) so the plan aims for your class, then add stops like the library. You'll get a leave time for every leg, including the bus home.",
+      el("span", { class: "row" },
+        el("button", { class: "btn btn-ghost", onclick: openCalendars }, "Connect a calendar"),
+        el("button", { class: "btn btn-ghost", onclick: () => openPlace("chain") }, "Add a stop"))));
   }
-  $("day-meta").textContent = session.demo ? "Sample day" : "From Google Calendar";
-  list.replaceChildren(...state.events.slice(0, 6).map((e) => el("li", { class: e === target ? "target" : "" },
-    el("time", { datetime: e.start }, fmtTime(e.start)),
-    el("span", {}, el("span", { class: "ev-title" }, e.title), e.location && el("span", { class: "ev-where" }, e.location),
-      e === target && el("span", { class: "ev-where" }, "Planning for this one")))));
+
+  const nodes = [];
+  const node = (title, sub, extra, cls = "") => el("li", { class: `stop ${cls}` }, el("span", { class: "dot", "aria-hidden": "true" }),
+    el("span", {}, el("b", {}, title), sub && el("span", { class: "sub" }, sub)), extra);
+
+  nodes.push(node(ev ? ev.title : state.to.label,
+    ev ? `${fmtTime(ev.start)}${ev.end ? `–${fmtTime(ev.end)}` : ""}${ev.location ? ` · ${ev.location}` : ""}` : `Arrive ${state.plan?.recommended ? fmtTime(state.plan.recommended.arrive_at) : ""}`,
+    null, "first"));
+
+  const legs = state.dayLegs || [];
+  state.chain.forEach((s, i) => {
+    nodes.push(legs[i] ? legNode(legs[i]) : el("li", { class: "leg" }, el("span", { class: "leg-icon", "aria-hidden": "true" }), el("span", { class: "muted skeleton-text" }, state.dayLoading ? "Planning…" : "")));
+    nodes.push(node(s.label, `Until ${fmtTime(untilDate(s.until))}`,
+      el("button", { class: "icon-btn small", "aria-label": `Remove ${s.label}`, onclick: () => { state.chain.splice(i, 1); saveChain(); refreshDay(); } }, "✕")));
+  });
+  const home = homePlace();
+  if (home && state.to.kind !== "home" && (state.chain.length || ev)) {
+    const last = legs[state.chain.length];
+    nodes.push(last ? legNode(last) : el("li", { class: "leg" }, el("span", { class: "leg-icon", "aria-hidden": "true" }), el("span", { class: "muted" }, state.dayLoading ? "Planning…" : "")));
+    nodes.push(node(home.label || "Home", "End of the day", null, "last"));
+  }
+  const later = state.events.filter((e) => e !== ev && new Date(e.start) > new Date());
+  if (later.length) {
+    nodes.push(el("li", { class: "later" }, el("span", { class: "muted small" }, "Also today: ",
+      later.slice(0, 3).map((e) => `${e.title.split("·")[0].trim()} ${fmtTime(e.start)}`).join(" · "))));
+  }
+  list.replaceChildren(...nodes);
 }
 
 /* ================= Countdown + polling ================= */
@@ -470,6 +636,12 @@ setInterval(() => {
   refreshPlan({ quiet: true });
 }, 30000);
 
+setInterval(() => {
+  if (!$("app").hidden && document.visibilityState === "visible") {
+    if (!session.demo && state.feeds.length) loadFeedEvents();
+  }
+}, 15 * 60000);
+
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && !$("app").hidden && Date.now() - state.fetchedAt > 20000) {
     refreshPlan({ quiet: true });
@@ -480,11 +652,19 @@ document.addEventListener("visibilitychange", () => {
 
 function wireStaticUi() {
   $("demo-btn").addEventListener("click", startDemo);
-  $("demo-exit").addEventListener("click", () => { session.clear(); notify.disarm(); showLanding(); });
+  $("demo-exit").addEventListener("click", () => {
+    session.clear();
+    notify.disarm();
+    state.sources.google = [];
+    mergeEvents();
+    showLanding();
+  });
   $("signout-btn").addEventListener("click", () => {
     session.clear();
     sessionStorage.removeItem("events");
-    state.events = [];
+    state.sources = { google: [], feeds: [], file: [] };
+    state.feeds = [];
+    mergeEvents();
     notify.disarm();
     google.accounts?.id?.disableAutoSelect?.();
     showLanding();
@@ -517,7 +697,25 @@ function wireStaticUi() {
   $("remind-btn").addEventListener("click", toggleReminder);
   $("share-btn").addEventListener("click", shareEta);
   $("change-stop-btn").addEventListener("click", openStops);
-  $("calendar-btn").addEventListener("click", connectCalendar);
+  $("calendar-btn").addEventListener("click", openCalendars);
+  $("add-stop-btn").addEventListener("click", () => openPlace("chain"));
+  $("exam-btn").addEventListener("click", () => {
+    state.exam = !state.exam;
+    sessionStorage.setItem("exam", state.exam ? "1" : "0");
+    $("exam-btn").setAttribute("aria-pressed", String(state.exam));
+    toast(state.exam
+      ? `Exam mode on: at least ${Math.max(15, state.prefs.buffer_min)} min early, and a bus with an on-time bus right behind it.`
+      : "Exam mode off.");
+    refreshPlan();
+  });
+  $("go-btn").addEventListener("click", () => {
+    const opt = currentOption();
+    if (!opt || !state.plan) return;
+    startTrip(state.plan, opt, tripHandlers());
+    renderHero();
+  });
+  wireTrip();
+  wireCalendars();
   $("settings-btn").addEventListener("click", openSettings);
 
   $("suggestions").addEventListener("click", (e) => {
@@ -602,10 +800,12 @@ function connectCalendar() {
       if (!resp?.access_token) return;
       try {
         const data = await api.syncCalendar(resp.access_token);
-        state.events = data.events || [];
-        sessionStorage.setItem("events", JSON.stringify(state.events));
+        state.sources.google = (data.events || []).map((e) => ({ ...e, source: "google" }));
+        sessionStorage.setItem("events", JSON.stringify(state.sources.google));
+        mergeEvents();
         $("calendar-btn").classList.add("connected");
-        toast(state.events.length ? `Found ${state.events.length} upcoming events.` : "No timed events in the next 24 hours.");
+        $("calendar-dialog").close();
+        toast(data.events?.length ? `Found ${data.events.length} upcoming events in Google Calendar.` : "No timed events in the next 24 hours.");
         state.targetMode = "event";
         document.querySelector('input[name="target"][value="event"]').checked = true;
         refreshPlan();
@@ -625,16 +825,24 @@ let pendingPlace = null;
 function openPlace(side) {
   placeSide = side;
   pendingPlace = null;
-  $("place-title").textContent = side === "from" ? "Where are you starting?" : "Where are you going?";
+  $("place-title").textContent = side === "from" ? "Where are you starting?" : side === "to" ? "Where are you going?" : "Add a stop after class";
+  $("until-row").hidden = side !== "chain";
+  if (side === "chain" && !$("until-time").value) {
+    const base = state.chain.length ? untilDate(state.chain.at(-1).until) : targetEnd() || new Date();
+    const d = new Date(base.getTime() + 90 * 60000);
+    d.setMinutes(Math.ceil(d.getMinutes() / 15) * 15);
+    $("until-time").value = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes() % 60).padStart(2, "0")}`;
+  }
   $("place-search").value = "";
   $("place-results").replaceChildren();
   $("save-as").hidden = true;
   $("locate-btn").hidden = side !== "from";
+  const presets = side === "chain" ? DAY_STOPS : (side === "to" || !Object.keys(state.places).length ? CAMPUSES : []);
 
   const saved = Object.values(state.places);
   $("saved-places").replaceChildren(...saved.map((p) =>
     el("button", { type: "button", onclick: () => choosePlace({ ...p }, false) }, p.kind === "home" ? "⌂" : p.kind === "school" ? "✎" : "•", p.label)));
-  $("presets").replaceChildren(...(side === "to" || !saved.length ? CAMPUSES : []).map((c) =>
+  $("presets").replaceChildren(...presets.map((c) =>
     el("button", { type: "button", class: "chip-btn", onclick: () => offerSave({ ...c }) }, c.label)));
   $("place-dialog").showModal();
   $("place-search").focus();
@@ -684,7 +892,7 @@ async function searchPlaces(q) {
   const list = $("place-results");
   let results = [];
   if (session.demo) {
-    results = [...Object.values(state.places), ...CAMPUSES].filter((p) => (p.label + (p.address || "")).toLowerCase().includes(q.toLowerCase()));
+    results = [...Object.values(state.places), ...CAMPUSES, ...DAY_STOPS].filter((p) => (p.label + (p.address || "")).toLowerCase().includes(q.toLowerCase()));
   } else {
     list.replaceChildren(el("li", { class: "muted small" }, "Searching…"));
     try {
@@ -699,13 +907,22 @@ async function searchPlaces(q) {
 }
 
 function offerSave(place) {
-  if (session.demo) return choosePlace(place, false);
+  if (session.demo || placeSide === "chain") return choosePlace(place, false);
   pendingPlace = place;
   $("save-as").hidden = false;
   $("save-as").querySelector("button").focus();
 }
 
 function choosePlace(place, keepOpen) {
+  if (placeSide === "chain") {
+    const until = $("until-time").value || "18:00";
+    state.chain.push({ label: place.label, address: place.address || null, lat: place.lat, lon: place.lon, until });
+    state.chain.sort((x, y) => x.until.localeCompare(y.until));
+    saveChain();
+    $("place-dialog").close();
+    toast(`Added ${place.label} until ${fmtTime(untilDate(until))}. Your day plan is updating.`);
+    return refreshDay();
+  }
   state[placeSide] = place;
   state.selectedTrip = null;
   if (!keepOpen) $("place-dialog").close();
@@ -798,5 +1015,120 @@ function wireSettings() {
       }
     }
     refreshPlan();
+  });
+}
+
+
+/* ---------- Trip mode ---------- */
+
+function tripHandlers() {
+  return {
+    toast,
+    onShare: shareEta,
+    onMissed: () => {
+      const next = state.plan?.if_missed;
+      if (next) {
+        state.selectedTrip = next.trip_id;
+        render();
+        toast(`Next up: the ${next.route} at ${fmtTime(next.depart_at)}, arriving about ${fmtTime(next.arrive_at)}.`, 6000);
+      } else {
+        refreshPlan();
+      }
+    },
+  };
+}
+
+/* ---------- Calendars ---------- */
+
+function openCalendars() {
+  $("cal-google").hidden = session.demo;
+  $("cal-google").closest(".cal-source").hidden = session.demo;
+  $("cal-url").disabled = $("cal-add").disabled = session.demo;
+  $("cal-demo-note").hidden = !session.demo;
+  renderFeeds();
+  $("calendar-dialog").showModal();
+}
+
+function renderFeeds() {
+  const items = [
+    ...state.feeds.map((f) => el("li", {}, el("span", {}, el("b", {}, f.label), el("span", { class: "sub" }, f.host)),
+      el("button", { type: "button", class: "link-btn", onclick: () => removeFeed(f.id) }, "Remove"))),
+  ];
+  if (state.sources.google.length && !session.demo) items.push(el("li", {}, el("span", {}, el("b", {}, "Google Calendar"), el("span", { class: "sub" }, "Connected for this session"))));
+  if (state.sources.file.length) {
+    items.push(el("li", {}, el("span", {}, el("b", {}, "Uploaded file"), el("span", { class: "sub" }, `${state.sources.file.length} events`)),
+      el("button", { type: "button", class: "link-btn", onclick: () => { state.sources.file = []; localStorage.removeItem("fileEvents"); mergeEvents(); renderFeeds(); refreshPlan(); } }, "Remove")));
+  }
+  $("cal-feeds").replaceChildren(...items);
+}
+
+async function loadFeeds() {
+  try {
+    state.feeds = (await api.feeds()).feeds;
+    if (state.feeds.length) await loadFeedEvents();
+  } catch { /* calendars are optional */ }
+}
+
+async function loadFeedEvents() {
+  try {
+    const { events, problems } = await api.feedEvents();
+    state.sources.feeds = events;
+    mergeEvents();
+    problems.forEach((p) => toast(`${p.label}: ${p.error}`));
+    renderTrip();
+    renderDay();
+  } catch { /* keep the last events */ }
+}
+
+async function removeFeed(id) {
+  try {
+    await api.removeFeed(id);
+    state.feeds = state.feeds.filter((f) => f.id !== id);
+    await loadFeedEvents();
+    renderFeeds();
+    refreshPlan();
+  } catch (e) {
+    toast(e.message);
+  }
+}
+
+function wireCalendars() {
+  $("cal-google").addEventListener("click", connectCalendar);
+  $("cal-add").addEventListener("click", async () => {
+    const url = $("cal-url").value.trim();
+    if (!url) return $("cal-url").focus();
+    $("cal-add").disabled = true;
+    $("cal-add").textContent = "Checking…";
+    try {
+      const feed = await api.addFeed(url);
+      state.feeds.push(feed);
+      $("cal-url").value = "";
+      toast(`${feed.label} connected: ${feed.events_found} upcoming events.`);
+      await loadFeedEvents();
+      renderFeeds();
+      refreshPlan();
+    } catch (e) {
+      toast(e.message, 7000);
+    } finally {
+      $("cal-add").disabled = false;
+      $("cal-add").textContent = "Subscribe";
+    }
+  });
+  $("cal-file").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (!file) return;
+    if (file.size > 2_000_000) return toast("That file is over 2 MB.");
+    try {
+      const { events } = await api.parseIcs(await file.text());
+      state.sources.file = events;
+      localStorage.setItem("fileEvents", JSON.stringify(events));
+      mergeEvents();
+      renderFeeds();
+      toast(events.length ? `Imported ${events.length} upcoming events.` : "No timed events in the next day and a half in that file.");
+      refreshPlan();
+    } catch (err) {
+      toast(err.message);
+    }
   });
 }

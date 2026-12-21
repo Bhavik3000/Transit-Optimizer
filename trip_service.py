@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
@@ -20,6 +20,8 @@ from weather_service import get_weather
 
 SEARCH_RADIUS_M = 800
 MAX_PAIRS_TO_PROBE = 4
+MAX_HORIZON_S = 8 * 3600
+WALK_ONLY_M = 1200  # closer than this, walking beats waiting for a bus
 
 
 def _common_routes(a: dict, b: dict) -> set[str]:
@@ -91,6 +93,8 @@ async def build_plan(
     pace: str = "normal",
     now: datetime | None = None,
     tz: str | None = None,
+    depart_after: datetime | None = None,
+    robust: bool = False,
 ) -> dict:
     now = now or datetime.now(timezone.utc)
     zone = ZoneInfo(tz or config.LOCAL_TZ)
@@ -105,8 +109,9 @@ async def build_plan(
 
     # Look far enough ahead to reach the target time (2 to 6 hours).
     horizon = 7200
-    if arrive_by:
-        horizon = int(min(6 * 3600, max(7200, (arrive_by - now).total_seconds() + 1800)))
+    anchor = arrive_by or (depart_after + timedelta(minutes=60) if depart_after else None)
+    if anchor:
+        horizon = int(min(MAX_HORIZON_S, max(7200, (anchor - now).total_seconds() + 1800)))
     weather_task = asyncio.create_task(get_weather(origin["lat"], origin["lon"]))
     board, alight = await asyncio.gather(
         provider.departures(board_stop["id"], horizon),
@@ -132,7 +137,7 @@ async def build_plan(
         deps, now, walk_to, walk_from, fallback_ride,
         arrive_by=arrive_by, buffer_min=buffer_min, stop_name=board_stop["name"],
     )
-    picks = planner.choose(options, arrive_by)
+    picks = planner.choose(options, arrive_by, depart_after=depart_after, robust=robust)
     rec = picks["recommended"]
 
     # Show the most recent missed bus ("you just missed one") and a window of
@@ -159,6 +164,8 @@ async def build_plan(
         "walk_from_stop_min": round(walk_from, 1),
         "buffer_min": buffer_min,
         "arrive_by": arrive_by.isoformat() if arrive_by else None,
+        "depart_after": depart_after.isoformat() if depart_after else None,
+        "exam_mode": robust,
         "target_label": target_label,
         "weather": asdict(weather) if weather else None,
         "options": [planner.serialize(o) for o in options],
@@ -166,6 +173,46 @@ async def build_plan(
         "safer": planner.serialize(picks["safer"]),
         "if_missed": planner.serialize(picks["if_missed"]),
         "summary": planner.summarize(rec, picks["if_missed"], arrive_by, target_label, fmt),
-        "tips": planner.nudges(weather, rec, walk_to),
+        "tips": (["Exam mode: this bus has an on-time bus right behind it, so one miss won't make you late."]
+                 if robust and rec and rec.status == planner.Status.COMFORTABLE else []) + planner.nudges(weather, rec, walk_to),
         "realtime": any(o.realtime for o in options),
     }
+
+
+async def plan_day(provider, legs: list[dict], buffer_min: float = 5.0, pace: str = "normal",
+                   tz: str | None = None, now: datetime | None = None) -> list[dict]:
+    """Plan a chain of trips: class, then the library, then home.
+
+    Each leg is {origin, destination, arrive_by?, depart_after?, label?}.
+    A short leg (under ~15 min on foot) is a walk, not a bus. A leg too far in
+    the future for live data says so instead of guessing.
+    """
+    now = now or datetime.now(timezone.utc)
+    out = []
+    for leg in legs:
+        o, d = leg["origin"], leg["destination"]
+        arrive_by, depart_after = leg.get("arrive_by"), leg.get("depart_after")
+        base = {"label": leg.get("label"), "origin": o, "destination": d,
+                "arrive_by": arrive_by.isoformat() if arrive_by else None,
+                "depart_after": depart_after.isoformat() if depart_after else None}
+        dist = haversine_m(o["lat"], o["lon"], d["lat"], d["lon"])
+        if dist <= WALK_ONLY_M:
+            minutes = planner.walk_minutes(dist, pace)
+            start = depart_after or ((arrive_by - timedelta(minutes=minutes + buffer_min)) if arrive_by else now)
+            start = max(start, now) if not depart_after else start
+            out.append({**base, "mode": "walk", "walk_min": round(minutes, 1),
+                        "leave_at": start.isoformat(),
+                        "arrive_at": (start + timedelta(minutes=minutes)).isoformat()})
+            continue
+        anchor = arrive_by or depart_after or now
+        if (anchor - now).total_seconds() > MAX_HORIZON_S:
+            out.append({**base, "mode": "later",
+                        "message": "Live times for this trip appear closer to the time."})
+            continue
+        try:
+            plan = await build_plan(provider, o, d, arrive_by, leg.get("label"), buffer_min=buffer_min,
+                                    pace=pace, now=now, tz=tz, depart_after=depart_after)
+            out.append({**base, "mode": "bus", "plan": plan})
+        except HTTPException as exc:
+            out.append({**base, "mode": "error", "message": exc.detail})
+    return out

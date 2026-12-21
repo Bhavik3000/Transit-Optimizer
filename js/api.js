@@ -75,4 +75,10 @@ export const api = {
   plan: (body) => request("POST", demo() ? "/demo/plan" : "/plan", body),
   chat: (body) => request("POST", "/chat", body),
   syncCalendar: (accessToken) => request("POST", "/sync-calendar", { access_token: accessToken }),
+  planDay: (body) => request("POST", demo() ? "/demo/plan/day" : "/plan/day", body),
+  feeds: () => request("GET", "/calendar/feeds"),
+  addFeed: (url) => request("POST", "/calendar/feeds", { url }),
+  removeFeed: (id) => request("DELETE", `/calendar/feeds/${id}`),
+  feedEvents: () => request("GET", "/calendar/events"),
+  parseIcs: (ics) => request("POST", "/calendar/parse", { ics, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }),
 };

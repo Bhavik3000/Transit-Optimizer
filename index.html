@@ -103,6 +103,10 @@
           <input type="time" id="target-time" class="time-input" aria-label="Arrive by time" hidden>
           <label class="seg"><input type="radio" name="target" value="none"><span>Just go</span></label>
         </fieldset>
+        <button type="button" class="exam-btn" id="exam-btn" aria-pressed="false" title="Exam mode: a bigger buffer, and a bus with an on-time bus right behind it">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M22 10 12 5 2 10l10 5 10-5z"/><path d="M6 12v5c3 2 9 2 12 0v-5"/></svg>
+          <span>Exam mode</span>
+        </button>
       </form>
 
       <div class="grid">
@@ -121,7 +125,11 @@
             <p class="summary" id="summary" aria-live="polite"></p>
 
             <div class="hero-actions">
-              <button class="btn btn-primary" id="remind-btn">
+              <button class="btn btn-go" id="go-btn">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                <span>I'm leaving</span>
+              </button>
+              <button class="btn btn-ghost" id="remind-btn">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4"/></svg>
                 <span>Remind me</span>
               </button>
@@ -134,6 +142,7 @@
                 <span class="updated" id="updated">Live</span>
               </button>
             </div>
+            <p class="stats" id="stats" hidden></p>
           </article>
 
           <ul class="tips" id="tips" aria-label="Heads-up"></ul>
@@ -159,10 +168,11 @@
 
           <article class="card" aria-labelledby="day-title">
             <header class="card-head">
-              <h3 id="day-title">Today</h3>
-              <span class="muted small" id="day-meta"></span>
+              <h3 id="day-title">Your day</h3>
+              <button class="link-btn" id="add-stop-btn">+ Add a stop</button>
             </header>
-            <ul class="day" id="day"></ul>
+            <p class="muted small day-meta" id="day-meta"></p>
+            <ol class="timeline" id="day"></ol>
           </article>
 
           <article class="card ask" aria-labelledby="ask-title">
@@ -202,6 +212,11 @@
       </div>
       <div class="presets" id="presets" aria-label="Popular campuses"></div>
       <ul class="results" id="place-results" role="listbox" aria-label="Search results"></ul>
+      <div class="until-row" id="until-row" hidden>
+        <label for="until-time">Stay until</label>
+        <input type="time" id="until-time" class="time-input">
+        <span class="small muted">Then you'll get a plan for the next leg.</span>
+      </div>
       <div class="save-as" id="save-as" hidden>
         <p class="small muted">Save this place so it's one tap next time:</p>
         <div class="seg-row">
@@ -257,6 +272,75 @@
     </form>
   </dialog>
 
+  <!-- ============ Calendars ============ -->
+  <dialog id="calendar-dialog" class="sheet" aria-labelledby="cal-title">
+    <form method="dialog" class="sheet-inner" id="cal-form">
+      <header class="sheet-head">
+        <h2 id="cal-title">Your calendars</h2>
+        <button class="icon-btn" value="cancel" aria-label="Close">✕</button>
+      </header>
+      <p class="small muted">The plan aims for your next event. Connect whichever calendar your classes live in: they all stay in sync on their own.</p>
+
+      <section class="cal-source">
+        <div><strong>Google Calendar</strong><span class="small muted">Read-only, one tap.</span></div>
+        <button type="button" class="btn btn-ghost" id="cal-google">Connect</button>
+      </section>
+
+      <section class="cal-source column">
+        <div><strong>Apple, Outlook, Canvas or any calendar link</strong>
+          <span class="small muted">Paste a subscription link (it starts with webcal:// or https:// and ends in .ics). We re-read it every 15 minutes, so changes show up automatically.</span></div>
+        <div class="search-row">
+          <label for="cal-url" class="sr-only">Calendar link</label>
+          <input id="cal-url" type="url" inputmode="url" placeholder="webcal://… or https://….ics" autocomplete="off">
+          <button type="button" class="btn btn-primary" id="cal-add">Subscribe</button>
+        </div>
+        <details class="howto">
+          <summary>Where do I find my link?</summary>
+          <dl>
+            <dt>Apple Calendar (iPhone or Mac)</dt>
+            <dd>On iCloud.com or the Mac Calendar app, open the share button next to the calendar, turn on <em>Public Calendar</em>, and copy the link.</dd>
+            <dt>Outlook</dt>
+            <dd>Settings → Calendar → Shared calendars → Publish a calendar → choose the calendar → copy the ICS link.</dd>
+            <dt>Canvas (course schedule)</dt>
+            <dd>Canvas → Calendar → <em>Calendar Feed</em> at the bottom right → copy the link.</dd>
+          </dl>
+          <p class="small muted">A subscription link acts like a password to that calendar. We store it on our server only to read your events, and never show it again.</p>
+        </details>
+        <p class="small muted" id="cal-demo-note" hidden>Sign in to subscribe with a link. In the demo, you can still upload a file.</p>
+      </section>
+
+      <section class="cal-source">
+        <div><strong>Upload an .ics file</strong><span class="small muted">A one-time import, for example an exported timetable.</span></div>
+        <label class="btn btn-ghost file-btn">Choose file<input type="file" id="cal-file" accept=".ics,text/calendar" hidden></label>
+      </section>
+
+      <ul class="feeds" id="cal-feeds" aria-label="Connected calendars"></ul>
+    </form>
+  </dialog>
+
+  <!-- ============ Trip mode ============ -->
+  <div class="trip" id="trip" hidden role="dialog" aria-modal="true" aria-labelledby="trip-stage">
+    <div class="trip-inner">
+      <header class="trip-head">
+        <span class="pill live" id="trip-pill">On the way</span>
+        <button class="icon-btn" id="trip-close" aria-label="End trip">✕</button>
+      </header>
+      <p class="trip-kicker" id="trip-kicker"></p>
+      <h2 class="trip-stage" id="trip-stage"></h2>
+      <p class="trip-sub" id="trip-sub"></p>
+      <div class="track" id="track" aria-hidden="true">
+        <div class="track-line"><div class="track-fill" id="track-fill"></div></div>
+        <div class="track-bus" id="track-bus"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="15" rx="3"/><path d="M4 11h16M8 21v-3M16 21v-3"/><circle cx="8" cy="14.5" r=".8"/><circle cx="16" cy="14.5" r=".8"/></svg></div>
+        <ol class="track-steps" id="track-steps"></ol>
+      </div>
+      <div class="trip-actions">
+        <button class="btn btn-primary" id="trip-share">Share ETA</button>
+        <button class="btn btn-ghost" id="trip-missed">I missed it</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="confetti" id="confetti" aria-hidden="true"></div>
   <div class="toasts" id="toasts" aria-live="assertive"></div>
 </body>
 </html>

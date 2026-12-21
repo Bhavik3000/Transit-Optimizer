@@ -53,3 +53,6 @@ uritemplate==4.2.0
 urllib3==2.6.3
 uvicorn==0.42.0
 websockets==16.0
+icalendar==7.3.3
+recurring-ical-events==3.10.3
+python-dateutil==4.0.0

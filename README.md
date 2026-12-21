@@ -30,6 +30,12 @@ Transit Optimizer merges your calendar, live bus departures and the weather into
 - **Minimal map.** MapLibre GL with OpenFreeMap tiles: open source, no API key. A schematic replaces it if tiles can't load.
 - **Smart reminders.** Browser notifications before and at leave time, re-checked against live departures every 30 seconds.
 - **Grounded AI.** Gemini answers questions about the plan ("what if I miss it?") but is never allowed to invent a time: all times are computed in tested Python code and passed to it as data.
+- **Any calendar.** Google (one tap), or a subscription link from Apple iCloud, Outlook, Canvas or any `.ics` feed, re-read every 15 minutes so changes appear on their own. Weekly lectures (recurring events) are expanded correctly. A one-off `.ics` file upload works too. Feed links are fetched with SSRF protection and never sent back to the browser.
+- **Your day, chained.** Add stops after class (the library until 6 PM, the gym) and get a leave time for every leg, including which bus to catch home. Short on-campus hops become "walk 7 min"; legs too far ahead say so instead of guessing.
+- **Exam mode.** A 15-minute buffer and a bus whose *next* bus is still on time, so one miss never makes you late.
+- **"I'm leaving" trip mode.** A full-screen live view: walk, wait, ride, walk, with a moving bus, the countdown to the bus, Share ETA and "I missed it".
+- **On-time streak and minutes won back.** A private, on-device tally of days you left on time and how much later the plan let you leave than the first bus that would have worked. Small celebrations at milestones.
+- **Motion with meaning.** Rolling countdown digits, a pulsing "now" dot and a leave marker on the runway, staggered card entrances, a pulse and a vibration when it's time to go. All disabled under "reduce motion".
 - **Try before signing in.** A demo runs the real planner on simulated buses and a sample day, with no keys spent.
 - **Accessible by default.** Keyboard and screen-reader friendly, respects light/dark and reduced-motion settings, large tap targets, mobile-first layout, installable PWA.
 
@@ -72,7 +78,12 @@ Browser (static PWA, ES modules, no build)          FastAPI backend (Render)
 | POST | `/plan` | session | The leave plan |
 | POST | `/chat` | session | Ask about the plan (rate limited) |
 | POST | `/sync-calendar` | session | Read the next 24 h from Google Calendar |
-| GET/POST | `/demo/places`, `/demo/plan`, `/demo/stops/nearby` | none | Demo with simulated buses |
+| POST | `/plan/day` | session | Plan a chain of legs (class, library, home) |
+| GET/POST/DELETE | `/calendar/feeds` | session | Subscribe to .ics links (Apple, Outlook, Canvas) |
+| GET | `/calendar/events` | session | Upcoming events from every subscribed feed |
+| POST | `/calendar/parse` | none | Read an uploaded .ics file (nothing stored) |
+| GET | `/features` | none | Which optional server features are configured |
+| GET/POST | `/demo/places`, `/demo/plan`, `/demo/plan/day`, `/demo/stops/nearby` | none | Demo with simulated buses |
 
 ## Local development
 
@@ -109,7 +120,8 @@ The planner, trip matching, Transitland parsing, auth and every endpoint are cov
 
 ## Roadmap
 
-- **Background push.** Web Push with VAPID keys plus an external scheduler (Render's free tier sleeps, so an in-process timer can't wake it).
+- **Background push.** Web Push with VAPID keys plus an external scheduler (Render's free tier sleeps, so an in-process timer can't wake it). The server already exposes `/features` and a `/push/subscribe` placeholder that switches on when `VAPID_PUBLIC_KEY` is set.
+- **Commute buddies.** Opt-in: see when friends are on the same bus. Needs accounts to be durable first (Postgres).
 - **Transfers.** Plans with one change, using Transitland's routing API.
 - **Learning.** Use past trips to learn each student's real walking speed and each route's reliability by time of day.
 - **Postgres** (Neon or Supabase) instead of SQLite for durable accounts.

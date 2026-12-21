@@ -23,7 +23,8 @@ from demo_transit import DEMO_PLACES, DemoTransit
 from geo_service import GeoService
 from proactive_engine import engine
 from transit_service import TransitService
-from trip_service import build_plan
+from trip_service import build_plan, plan_day
+import calendar_feeds
 
 
 @asynccontextmanager
@@ -40,7 +41,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=config.ALLOWED_ORIGINS,
     allow_credentials=False,  # auth uses a bearer token, not cookies
-    allow_methods=["GET", "POST", "PUT"],
+    allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
 )
 
@@ -86,6 +87,33 @@ class PlanRequest(BaseModel):
     buffer_min: int | None = Field(default=None, ge=0, le=30)
     walk_pace: str | None = Field(default=None, pattern="^(relaxed|normal|brisk)$")
     # The device's IANA time zone, so the plain-language summary matches the clock on screen.
+    tz: str | None = Field(default=None, max_length=64)
+    depart_after: datetime | None = None
+    exam_mode: bool = False
+
+
+class DayLeg(BaseModel):
+    origin: Point
+    destination: Point
+    arrive_by: datetime | None = None
+    depart_after: datetime | None = None
+    label: str | None = Field(default=None, max_length=120)
+
+
+class DayPlanRequest(BaseModel):
+    legs: list[DayLeg] = Field(min_length=1, max_length=6)
+    buffer_min: int | None = Field(default=None, ge=0, le=30)
+    walk_pace: str | None = Field(default=None, pattern="^(relaxed|normal|brisk)$")
+    tz: str | None = Field(default=None, max_length=64)
+
+
+class FeedIn(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+    label: str | None = Field(default=None, max_length=60)
+
+
+class IcsIn(BaseModel):
+    ics: str = Field(min_length=10, max_length=2_000_000)
     tz: str | None = Field(default=None, max_length=64)
 
 
@@ -193,8 +221,35 @@ async def demo_plan(body: PlanRequest, request: Request):
         DemoTransit, body.origin.model_dump(), body.destination.model_dump(), _aware(body.arrive_by),
         body.target_label, _stop_dict(body.board_stop), _stop_dict(body.alight_stop),
         buffer_min=5 if body.buffer_min is None else body.buffer_min, pace=body.walk_pace or "normal",
-        tz=_tz(body.tz),
+        tz=_tz(body.tz), depart_after=_aware(body.depart_after), robust=body.exam_mode,
     )
+
+
+def _legs(body: DayPlanRequest) -> list[dict]:
+    return [{"origin": leg.origin.model_dump(), "destination": leg.destination.model_dump(),
+             "arrive_by": _aware(leg.arrive_by), "depart_after": _aware(leg.depart_after),
+             "label": leg.label} for leg in body.legs]
+
+
+@app.post("/demo/plan/day")
+async def demo_plan_day(body: DayPlanRequest, request: Request):
+    demo_limiter.check(request.client.host if request.client else "anon")
+    return {"legs": await plan_day(DemoTransit, _legs(body), 5 if body.buffer_min is None else body.buffer_min,
+                                   body.walk_pace or "normal", _tz(body.tz))}
+
+
+@app.post("/calendar/parse")
+def parse_calendar_file(body: IcsIn, request: Request):
+    """Read an uploaded .ics file. Nothing is fetched or stored, so no sign-in is needed."""
+    demo_limiter.check(request.client.host if request.client else "anon")
+    return {"events": calendar_feeds.parse_ics(body.ics, source="file", tz_name=_tz(body.tz))}
+
+
+@app.get("/features")
+def features():
+    """Lets the frontend show or hide features that need server keys."""
+    return {"push": bool(config.VAPID_PUBLIC_KEY), "vapid_public_key": config.VAPID_PUBLIC_KEY or None,
+            "buddies": False}
 
 
 @app.get("/demo/stops/nearby")
@@ -269,7 +324,72 @@ async def plan(
         body.target_label, _stop_dict(body.board_stop), _stop_dict(body.alight_stop),
         buffer_min=prefs.buffer_min if body.buffer_min is None else body.buffer_min,
         pace=body.walk_pace or prefs.walk_pace, tz=_tz(body.tz),
+        depart_after=_aware(body.depart_after), robust=body.exam_mode,
     )
+
+
+@app.post("/plan/day")
+async def plan_day_endpoint(
+    body: DayPlanRequest,
+    user: models.User = Depends(get_current_user), db: Session = Depends(database.get_db),
+):
+    prefs = _prefs(db, user)
+    return {"legs": await plan_day(
+        TransitService, _legs(body), prefs.buffer_min if body.buffer_min is None else body.buffer_min,
+        body.walk_pace or prefs.walk_pace, _tz(body.tz))}
+
+
+@app.get("/calendar/feeds")
+def list_feeds(user: models.User = Depends(get_current_user), db: Session = Depends(database.get_db)):
+    return {"feeds": [f.to_dict() for f in db.query(models.CalendarFeed).filter_by(user_id=user.id)]}
+
+
+@app.post("/calendar/feeds")
+async def add_feed(body: FeedIn, user: models.User = Depends(get_current_user),
+                   db: Session = Depends(database.get_db)):
+    url = calendar_feeds.normalize_url(body.url)
+    if db.query(models.CalendarFeed).filter_by(user_id=user.id).count() >= 5:
+        raise HTTPException(422, "You can subscribe to up to 5 calendars")
+    label = body.label or calendar_feeds.provider_hint(url)
+    events = await calendar_feeds.events_from_feed(url, label)  # validates before saving
+    feed = models.CalendarFeed(user_id=user.id, label=label, url=url)
+    db.add(feed)
+    db.commit()
+    return {**feed.to_dict(), "events_found": len(events)}
+
+
+@app.delete("/calendar/feeds/{feed_id}")
+def delete_feed(feed_id: int, user: models.User = Depends(get_current_user),
+                db: Session = Depends(database.get_db)):
+    feed = db.query(models.CalendarFeed).filter_by(id=feed_id, user_id=user.id).first()
+    if feed is None:
+        raise HTTPException(404, "Calendar not found")
+    db.delete(feed)
+    db.commit()
+    return {"deleted": feed_id}
+
+
+@app.get("/calendar/events")
+async def calendar_events(user: models.User = Depends(get_current_user),
+                          db: Session = Depends(database.get_db)):
+    """Upcoming events from every subscribed feed, merged. A broken feed is reported, not fatal."""
+    feeds = db.query(models.CalendarFeed).filter_by(user_id=user.id).all()
+    events, problems = [], []
+    for feed in feeds:
+        try:
+            events += await calendar_feeds.events_from_feed(feed.url, feed.label)
+        except HTTPException as exc:
+            problems.append({"id": feed.id, "label": feed.label, "error": exc.detail})
+    events.sort(key=lambda e: e["start"])
+    return {"events": events[:50], "problems": problems}
+
+
+@app.post("/push/subscribe")
+def push_subscribe(user: models.User = Depends(get_current_user)):
+    """Placeholder for background Web Push: needs VAPID keys and an external scheduler."""
+    if not config.VAPID_PUBLIC_KEY:
+        raise HTTPException(501, "Background notifications are not set up on this server yet.")
+    raise HTTPException(501, "Push delivery is not implemented yet.")
 
 
 @app.get("/transit/{stop_id}")

@@ -204,7 +204,8 @@ def build_options(
     return options
 
 
-def choose(options: list[Option], arrive_by: datetime | None) -> dict[str, Option | None]:
+def choose(options: list[Option], arrive_by: datetime | None,
+           depart_after: datetime | None = None, robust: bool = False) -> dict[str, Option | None]:
     """Pick the recommended bus, a safer earlier bus, and what happens if you miss it.
 
     With a target: recommend the LATEST comfortable bus (most time at home).
@@ -214,8 +215,15 @@ def choose(options: list[Option], arrive_by: datetime | None) -> dict[str, Optio
     If nothing is comfortable, the latest tight one. If everything is late, the
     earliest bus you can still catch, which minimises lateness.
     Without a target: the next catchable bus and the one after it.
+
+    depart_after: the student can't leave before this (class ends, library
+    session) so earlier buses are skipped.
+    robust (exam mode): only recommend a bus whose NEXT bus would still get
+    you there on time, so one missed bus never makes you late.
     """
     live = [o for o in options if o.status != Status.MISSED]
+    if depart_after is not None:
+        live = [o for o in live if o.leave_at >= _round_down_minute(depart_after)]
     result: dict[str, Option | None] = {"recommended": None, "safer": None, "if_missed": None}
     if not live:
         return result
@@ -229,7 +237,17 @@ def choose(options: list[Option], arrive_by: datetime | None) -> dict[str, Optio
         result["if_missed"] = after(live[0])
         return result
 
-    for wanted in (Status.COMFORTABLE, Status.TIGHT):
+    on_time = (Status.COMFORTABLE, Status.TIGHT)
+    if robust:
+        safe = [o for o in live if o.status == Status.COMFORTABLE
+                and (nxt := after(o)) is not None and nxt.status in on_time]
+        if safe:
+            pick = safe[-1]
+            earlier = [o for o in live if o.depart_at < pick.depart_at and o.status in on_time]
+            result.update(recommended=pick, safer=earlier[-1] if earlier else None, if_missed=after(pick))
+            return result
+
+    for wanted in on_time:
         matches = [o for o in live if o.status == wanted]
         if matches:
             pick = matches[-1]

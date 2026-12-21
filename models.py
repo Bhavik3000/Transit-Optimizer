@@ -75,3 +75,19 @@ class Preferences(Base):
     def to_dict(self) -> dict:
         return {"buffer_min": self.buffer_min, "walk_pace": self.walk_pace,
                 "remind_before_min": self.remind_before_min}
+
+
+
+class CalendarFeed(Base):
+    """A subscribed .ics feed (Apple, Outlook, Canvas...). The URL often contains a
+    private token, so it is never sent back to the browser in full."""
+    __tablename__ = "calendar_feeds"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    label = Column(String(60), nullable=False)
+    url = Column(String(2000), nullable=False)
+
+    def to_dict(self) -> dict:
+        from urllib.parse import urlsplit
+        return {"id": self.id, "label": self.label, "host": urlsplit(self.url).hostname}

@@ -50,3 +50,6 @@ LOCAL_TZ = os.getenv("LOCAL_TZ", "America/Vancouver")
 SEARCH_VIEWBOX = os.getenv("SEARCH_VIEWBOX", "-123.33,49.0,-122.4,49.42")
 SEARCH_COUNTRY = os.getenv("SEARCH_COUNTRY", "ca")
 DEMO_LIMIT_PER_HOUR = int(os.getenv("DEMO_LIMIT_PER_HOUR", "120"))
+
+# Optional: background Web Push. Leave unset until keys are generated (see README).
+VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "")
