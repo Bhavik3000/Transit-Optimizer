@@ -10,11 +10,19 @@ from ai_service import AIService
 from calendar_service import CalendarService # Only importing the correct web version!
 from geo_service import GeoService
 from proactive_engine import engine
+from auth import (
+    chat_limiter,
+    create_session_token,
+    get_current_user,
+    verify_google_credential,
+)
+import config
 import database
 import models
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    config.check_required_env()
     database.init_db()
     print("✅ Database tables created/verified!")
     
@@ -28,20 +36,18 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Transit & Task Optimizer", lifespan=lifespan)
 
 class LoginRequest(BaseModel):
-    email: str
-    name: str
+    # The Google Sign-In ID token ("credential"). Verified server-side; email and
+    # name are read from its claims, never trusted from the request body.
+    credential: str
 
 class SettingsRequest(BaseModel):
-    email: str
     home_address: str
     school_address: str
 
 class CalendarSyncRequest(BaseModel):
-    email: str
     access_token: str
     
 class ChatRequest(BaseModel):
-    email: str
     question: str
     weather: str
     direction: str
@@ -49,34 +55,28 @@ class ChatRequest(BaseModel):
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], 
-    allow_credentials=True,
-    allow_methods=["*"], 
-    allow_headers=["*"],
+    allow_origins=config.ALLOWED_ORIGINS,
+    allow_credentials=False,  # auth uses a bearer token, not cookies
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 @app.get("/")
 def read_root():
     return {"status": "Online", "message": "Transit Optimizer API is running"}
 
-@app.get("/test-db")
-def test_db(db: Session = Depends(database.get_db)):
-    user_count = db.query(models.User).count()
-    return {"message": "Connection successful", "user_count": user_count}
-
 @app.get("/transit/{stop_id}")
-async def get_transit_estimates(stop_id: str):
+async def get_transit_estimates(stop_id: str, user: models.User = Depends(get_current_user)):
     data = await TransitService.get_next_buses(stop_id)
     return data
 
 @app.post("/chat")
 async def chat_with_assistant(
     request: ChatRequest, 
+    user: models.User = Depends(get_current_user),
     db: Session = Depends(database.get_db)
 ):
-    user = db.query(models.User).filter(models.User.email == request.email).first()
-    if not user:
-        return {"reply": "User profile not found. Please refresh and log in again."}
+    chat_limiter.check(user.email)
 
     active_stop_id = user.ubc_stop_id if request.direction == "UBC" else user.home_stop_id
 
@@ -92,7 +92,7 @@ async def chat_with_assistant(
     )
     
     new_log = models.CommuteLog(
-        user_email=request.email,
+        user_email=user.email,
         stop_id=active_stop_id,
         direction=request.direction,
         weather_temp=request.weather,
@@ -106,10 +106,14 @@ async def chat_with_assistant(
 
 @app.post("/login")
 def login_user(request: LoginRequest, db: Session = Depends(database.get_db)):
-    user = db.query(models.User).filter(models.User.email == request.email).first()
+    claims = verify_google_credential(request.credential)
+    email = claims["email"]
+    name = claims.get("name") or email
+
+    user = db.query(models.User).filter(models.User.email == email).first()
     
     if not user:
-        user = models.User(email=request.email, name=request.name)
+        user = models.User(email=email, name=name)
         db.add(user)
         db.commit()
         db.refresh(user)
@@ -117,17 +121,20 @@ def login_user(request: LoginRequest, db: Session = Depends(database.get_db)):
     else:
         print(f"👋 WELCOME BACK: {user.name}")
         
-    return {"status": "success", "home_stop": user.home_stop_id, "ubc_stop": user.ubc_stop_id}
+    return {
+        "status": "success",
+        "session_token": create_session_token(user.email),
+        "name": user.name,
+        "home_stop": user.home_stop_id,
+        "ubc_stop": user.ubc_stop_id,
+    }
 
 @app.post("/update-settings")
 async def update_settings(
     request: SettingsRequest, 
+    user: models.User = Depends(get_current_user),
     db: Session = Depends(database.get_db)
 ):
-    user = db.query(models.User).filter(models.User.email == request.email).first()
-    if not user:
-        return {"error": "User not found"}
-
     user.home_address = request.home_address
     user.school_address = request.school_address
 
@@ -145,8 +152,8 @@ async def update_settings(
     return {"message": "Spatial coordinates locked in!"}
 
 @app.post("/sync-calendar")
-async def sync_calendar(request: CalendarSyncRequest):
-    print(f"📅 Syncing calendar for {request.email}...")
+async def sync_calendar(request: CalendarSyncRequest, user: models.User = Depends(get_current_user)):
+    print(f"📅 Syncing calendar for {user.name}...")
     
     events = await CalendarService.get_upcoming_events(request.access_token)
     

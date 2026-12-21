@@ -5,3 +5,4 @@ transit.db
 .env
 credentials.json
 token.json
+tests/test.db

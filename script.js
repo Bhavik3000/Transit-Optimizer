@@ -6,7 +6,12 @@ if ('serviceWorker' in navigator) {
 
 document.addEventListener("DOMContentLoaded", () => {
 
-    let currentUserEmail = null; 
+    const API_BASE = "https://transit-optimizer-ai-backend.onrender.com";
+    const GOOGLE_CLIENT_ID = "587589370747-hhhn90kv03r8vno3hkn2olcobaahi5an.apps.googleusercontent.com";
+
+    // Session token issued by our backend after it verifies the Google credential.
+    // Kept in sessionStorage so it is cleared when the tab closes.
+    let sessionToken = sessionStorage.getItem("sessionToken");
     let tokenClient; 
     let currentCalendarEvents = [];
 
@@ -55,7 +60,7 @@ document.addEventListener("DOMContentLoaded", () => {
     window.onload = function () {
         // 1. Google Identity (For Login)
         google.accounts.id.initialize({
-            client_id: "587589370747-hhhn90kv03r8vno3hkn2olcobaahi5an.apps.googleusercontent.com", 
+            client_id: GOOGLE_CLIENT_ID,
             callback: handleCredentialResponse
         });
         
@@ -68,7 +73,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
         // 2. Google OAuth2 (For Calendar Access)
         tokenClient = google.accounts.oauth2.initTokenClient({
-            client_id: "587589370747-hhhn90kv03r8vno3hkn2olcobaahi5an.apps.googleusercontent.com",
+            client_id: GOOGLE_CLIENT_ID,
             scope: "https://www.googleapis.com/auth/calendar.readonly",
             callback: async (tokenResponse) => {
                 if (tokenResponse && tokenResponse.access_token) {
@@ -80,21 +85,22 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     async function handleCredentialResponse(response) {
-        const responsePayload = decodeJwtResponse(response.credential);
-        console.log("Logged in as: " + responsePayload.name);
-        currentUserEmail = responsePayload.email;
-
         try {
-            await fetch("https://transit-optimizer-ai-backend.onrender.com/login", {
+            // Send the raw Google credential; the backend verifies it and returns a session token.
+            const res = await fetch(`${API_BASE}/login`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    email: responsePayload.email,
-                    name: responsePayload.name
-                })
+                body: JSON.stringify({ credential: response.credential })
             });
+            if (!res.ok) throw new Error(`Login failed (${res.status})`);
+            const data = await res.json();
+            sessionToken = data.session_token;
+            sessionStorage.setItem("sessionToken", sessionToken);
+            console.log("Logged in as: " + data.name);
         } catch (error) {
-            console.error("Failed to sync user with backend.", error);
+            console.error("Sign-in could not be verified by the backend.", error);
+            alert("Sign-in failed. Please try again.");
+            return;
         }
 
         document.getElementById("login-screen").style.display = "none";
@@ -105,14 +111,24 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
-    // Helper function to decode Google's JWT token
-    function decodeJwtResponse(token) {
-        let base64Url = token.split('.')[1];
-        let base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-        let jsonPayload = decodeURIComponent(window.atob(base64).split('').map(function(c) {
-            return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
-        }).join(''));
-        return JSON.parse(jsonPayload);
+    // fetch() wrapper that attaches the session token and handles an expired session.
+    async function apiFetch(path, body) {
+        const res = await fetch(`${API_BASE}${path}`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Authorization": `Bearer ${sessionToken}`
+            },
+            body: JSON.stringify(body)
+        });
+        if (res.status === 401) {
+            sessionToken = null;
+            sessionStorage.removeItem("sessionToken");
+            document.getElementById("main-dashboard").style.display = "none";
+            document.getElementById("login-screen").style.display = "block";
+            throw new Error("Session expired, please sign in again.");
+        }
+        return res;
     }
 
     const updateClock = () => {
@@ -191,26 +207,26 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         try {
-            const response = await fetch("https://transit-optimizer-ai-backend.onrender.com/chat", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    email : currentUserEmail,
-                    question: question,
-                    weather: currentWeather,
-                    direction: currentDirection,
-                    events: currentCalendarEvents
-                })
+            const response = await apiFetch("/chat", {
+                question: question,
+                weather: currentWeather,
+                direction: currentDirection,
+                events: currentCalendarEvents
             });
             
             const data = await response.json();
             
-            recText.innerText = "Live Commute Plan";
-            reasonText.innerText = data.reply;
+            if (response.ok) {
+                recText.innerText = "Live Commute Plan";
+                reasonText.innerText = data.reply;
+            } else {
+                recText.innerText = "Something went wrong";
+                reasonText.innerText = data.detail || "Please try again.";
+            }
             
         } catch (error) {
             recText.innerText = "Connection Error";
-            reasonText.innerText = "Could not reach the backend. Is your Uvicorn server running?";
+            reasonText.innerText = error.message || "Could not reach the backend.";
         }
 
         askBtn.classList.remove("loading");
@@ -253,7 +269,7 @@ document.addEventListener("DOMContentLoaded", () => {
             const homeAddress = document.getElementById("home-address").value;
             const schoolAddress = document.getElementById("school-address").value;
             
-            if (!currentUserEmail) {
+            if (!sessionToken) {
                 alert("You must be logged in to save settings!");
                 return;
             }
@@ -262,14 +278,9 @@ document.addEventListener("DOMContentLoaded", () => {
             saveSettingsBtn.disabled = true;
 
             try {
-                const response = await fetch("https://transit-optimizer-ai-backend.onrender.com/update-settings", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        email: currentUserEmail,
-                        home_address: homeAddress,
-                        school_address: schoolAddress
-                    })
+                const response = await apiFetch("/update-settings", {
+                    home_address: homeAddress,
+                    school_address: schoolAddress
                 });
 
                 const data = await response.json();
@@ -278,11 +289,11 @@ document.addEventListener("DOMContentLoaded", () => {
                     alert("Success! Your locations are locked in.");
                     settingsModal.classList.add("hidden");
                 } else {
-                    alert("Error: " + data.error);
+                    alert("Error: " + (data.detail || data.error || "could not save"));
                 }
             } catch (error) {
                 console.error("Geocoding failed:", error);
-                alert("Server connection failed. Is Uvicorn running?");
+                alert(error.message || "Server connection failed.");
             } finally {
                 saveSettingsBtn.innerText = "Save Locations";
                 saveSettingsBtn.disabled = false;
@@ -297,7 +308,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (syncCalendarBtn) {
         syncCalendarBtn.addEventListener("click", () => {
-            if (!currentUserEmail) {
+            if (!sessionToken) {
                 alert("Please log in first!");
                 return;
             }
@@ -311,14 +322,7 @@ document.addEventListener("DOMContentLoaded", () => {
         syncCalendarBtn.disabled = true;
 
         try {
-            const response = await fetch("https://transit-optimizer-ai-backend.onrender.com/sync-calendar", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    email: currentUserEmail,
-                    access_token: accessToken
-                })
-            });
+            const response = await apiFetch("/sync-calendar", { access_token: accessToken });
 
             const data = await response.json();
 
@@ -331,10 +335,14 @@ document.addEventListener("DOMContentLoaded", () => {
                     const dateObj = new Date(event.start);
                     const timeString = dateObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                     
-                    li.innerHTML = `
-                        <span class="event-name">${event.title}</span>
-                        <span class="event-time">${timeString}</span>
-                    `;
+                    // Event titles come from the calendar: insert as text, never as HTML.
+                    const nameSpan = document.createElement("span");
+                    nameSpan.className = "event-name";
+                    nameSpan.textContent = event.title;
+                    const timeSpan = document.createElement("span");
+                    timeSpan.className = "event-time";
+                    timeSpan.textContent = timeString;
+                    li.append(nameSpan, timeSpan);
                     eventsList.appendChild(li);
                 });
 

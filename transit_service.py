@@ -1,7 +1,7 @@
 import httpx
 from fastapi import HTTPException
 
-TRANSITLAND_API_KEY = "1d5Nm2E2pMR11EptxF2GkHVI7IpEAjv2"
+import config
 
 class TransitService:
     BASE_URL = "https://transit.land/api/v2/rest"
@@ -49,7 +49,7 @@ class TransitService:
         Fetches and parses departures for a specific stop.
         """
         url = f"{TransitService.BASE_URL}/stops/{stop_id}/departures"
-        params = {"apikey": TRANSITLAND_API_KEY}
+        params = {"apikey": config.require("TRANSITLAND_API_KEY")}
 
         async with httpx.AsyncClient(timeout=10.0) as client:
             try:
@@ -68,6 +68,3 @@ class TransitService:
                 )
             except Exception as e:
                 raise HTTPException(status_code=500, detail=str(e))
-            
-            
-            #http://127.0.0.1:8000/transit/s-c2b2nqw7uh-northboundcambiest~w18ave - test link

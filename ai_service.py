@@ -1,11 +1,17 @@
-from dotenv import load_dotenv
-import os
-
-load_dotenv()
+import logging
+from functools import lru_cache
 
 from google import genai
 
-client = genai.Client(api_key=os.getenv("GEMINIAI_API_KEY"))
+import config
+
+logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def _client() -> genai.Client:
+    return genai.Client(api_key=config.require("GEMINIAI_API_KEY"))
+
 
 class AIService:
     @staticmethod
@@ -45,10 +51,11 @@ class AIService:
         """
         
         try:
-            response = client.models.generate_content(
+            response = _client().models.generate_content(
                 model='gemini-2.5-flash',
                 contents=context
             )
             return response.text
-        except Exception as e:
-            return f"Brain is currently offline: {str(e)}"
+        except Exception:
+            logger.exception("Gemini request failed")
+            return "The assistant is temporarily unavailable. Please try again in a minute."
