@@ -1,120 +1,262 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Smart Commute Assistant</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css">
-    <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#0f172a">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <script src="https://accounts.google.com/gsi/client" async defer></script>
-    <link href="https://api.mapbox.com/mapbox-gl-js/v3.2.0/mapbox-gl.css" rel="stylesheet">
-    <script src="https://api.mapbox.com/mapbox-gl-js/v3.2.0/mapbox-gl.js"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Transit Optimizer · know when to leave</title>
+  <meta name="description" content="Your classes, live buses and the weather, turned into one answer: the latest moment you can leave and still be on time.">
+  <meta name="theme-color" content="#0c0f14" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f4f6fa" media="(prefers-color-scheme: light)">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script type="module" src="js/app.js"></script>
 </head>
 <body>
-    <div class="mesh-bg">
-        <div class="orb orb-1"></div>
-        <div class="orb orb-2"></div>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="Transit Optimizer home">
+      <img src="icon.svg" alt="" width="28" height="28">
+      <span>Transit<b>Optimizer</b></span>
+    </a>
+    <div class="topbar-right">
+      <span class="chip weather-chip" id="weather-chip" hidden></span>
+      <button class="icon-btn" id="calendar-btn" hidden title="Connect Google Calendar">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+        <span class="label">Calendar</span>
+      </button>
+      <button class="icon-btn" id="settings-btn" hidden title="Preferences">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        <span class="label">Settings</span>
+      </button>
+      <button class="text-btn" id="signout-btn" hidden>Sign out</button>
     </div>
+  </header>
 
-    <nav class="navbar">
-        <div class="nav-content">
-            <div class="logo nav-item">Transit<span>Optimizer</span></div>
-            <div class="nav-links">
-                <a href="#" class="nav-item active">Dashboard</a>
-                <a href="#" class="nav-item">History</a>
-                <button id="settings-btn" class="nav-btn">⚙️ Settings</button>
-                <button id="sync-calendar-btn" class="nav-btn">📅 Sync Calendar</button>
-            </div>
+  <div class="demo-banner" id="demo-banner" hidden role="status">
+    <strong>Demo</strong> Buses and classes are simulated, the planner is real.
+    <button class="link-btn" id="demo-exit">Sign in for live TransLink data</button>
+  </div>
+
+  <main id="main">
+    <!-- ============ Landing ============ -->
+    <section id="landing" class="landing" hidden>
+      <div class="landing-copy">
+        <p class="eyebrow">For students who commute by bus</p>
+        <h1>Know the <em>latest</em> moment you can leave.</h1>
+        <p class="lede">Maps tell you how to get there. Transit Optimizer tells you <strong>when to walk out the door</strong>: it reads your next class, live buses and the weather, then works backwards so you get every spare minute and still arrive on time.</p>
+        <div class="cta-row">
+          <div id="google-btn" class="google-btn"></div>
+          <button class="btn btn-ghost" id="demo-btn">Try the live demo</button>
         </div>
-    </nav>
+        <p class="fine">Sign-in is only used to save your places. Calendar access is optional and read-only.</p>
+      </div>
+      <ul class="value-grid" aria-label="What makes it different">
+        <li>
+          <span class="value-icon" aria-hidden="true">↤</span>
+          <h3>Plans backwards from class</h3>
+          <p>Finds the last bus that still gets you there with your chosen buffer, not the first one leaving.</p>
+        </li>
+        <li>
+          <span class="value-icon" aria-hidden="true">⇆</span>
+          <h3>A backup before you need it</h3>
+          <p>See what happens if you miss it, and a safer earlier bus for exam days.</p>
+        </li>
+        <li>
+          <span class="value-icon" aria-hidden="true">☂</span>
+          <h3>Weather changes the math</h3>
+          <p>Rain and snow slow your walk, so the plan pads walking time and tells you why.</p>
+        </li>
+        <li>
+          <span class="value-icon" aria-hidden="true">◔</span>
+          <h3>A nudge at the right minute</h3>
+          <p>A heads-up before it's time, re-checked against live buses before it fires.</p>
+        </li>
+      </ul>
+    </section>
 
-    <main class="container">
-        <div id="login-screen" class="login-container">
-            <h2>Welcome to Transit AI</h2>
-            <p>Sign in to configure your custom commute.</p>
-            <div id="google-btn"></div> 
+    <!-- ============ App ============ -->
+    <section id="app" class="app" hidden>
+      <form class="tripbar" id="tripbar" aria-label="Trip">
+        <div class="trip-ends">
+          <button type="button" class="place-btn" id="from-btn" aria-haspopup="dialog">
+            <span class="place-kicker">From</span>
+            <span class="place-name" id="from-name">Choose</span>
+          </button>
+          <button type="button" class="swap-btn" id="swap-btn" aria-label="Swap start and destination">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 7h13l-3-3M17 17H4l3 3"/></svg>
+          </button>
+          <button type="button" class="place-btn" id="to-btn" aria-haspopup="dialog">
+            <span class="place-kicker">To</span>
+            <span class="place-name" id="to-name">Choose</span>
+          </button>
+        </div>
+        <fieldset class="target" id="target">
+          <legend class="sr-only">Arrive by</legend>
+          <label class="seg"><input type="radio" name="target" value="event" checked><span id="target-event-label">Next class</span></label>
+          <label class="seg"><input type="radio" name="target" value="time"><span>Arrive by</span></label>
+          <input type="time" id="target-time" class="time-input" aria-label="Arrive by time" hidden>
+          <label class="seg"><input type="radio" name="target" value="none"><span>Just go</span></label>
+        </fieldset>
+      </form>
+
+      <div class="grid">
+        <div class="col-main">
+          <article class="card hero" id="hero" aria-labelledby="hero-title">
+            <div class="hero-top">
+              <p class="hero-kicker" id="hero-kicker">Leave in</p>
+              <span class="pill" id="hero-pill"></span>
+            </div>
+            <h2 class="countdown" id="hero-title"><span id="countdown" aria-hidden="true">--</span><span class="sr-only" id="countdown-sr"></span></h2>
+            <p class="hero-sub" id="hero-sub">&nbsp;</p>
+
+            <div class="runway" id="runway" aria-hidden="true"></div>
+            <ol class="runway-legend" id="runway-legend" aria-label="Your trip, step by step"></ol>
+
+            <p class="summary" id="summary" aria-live="polite"></p>
+
+            <div class="hero-actions">
+              <button class="btn btn-primary" id="remind-btn">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4"/></svg>
+                <span>Remind me</span>
+              </button>
+              <button class="btn btn-ghost" id="share-btn">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v14"/></svg>
+                <span>Share ETA</span>
+              </button>
+              <button class="btn btn-ghost" id="refresh-btn" aria-label="Refresh live times">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>
+                <span class="updated" id="updated">Live</span>
+              </button>
+            </div>
+          </article>
+
+          <ul class="tips" id="tips" aria-label="Heads-up"></ul>
+
+          <article class="card" aria-labelledby="options-title">
+            <header class="card-head">
+              <h3 id="options-title">All buses</h3>
+              <span class="muted small" id="options-meta"></span>
+            </header>
+            <ul class="options" id="options" role="list"></ul>
+          </article>
         </div>
 
-        <div class="dashboard-card" id="main-dashboard" style="display: none;">
-            <div class="card-header">
-                <div class="header-title">
-                    <div class="pulse-indicator"></div>
-                    <h2>Your Smart Commute Assistant</h2>
-                </div>
-                <div class="live-status">
-                    <span id="live-clock">--:-- --</span>
-                    <span class="status-divider">•</span>
-                    <span id="live-weather">--°C</span>
-                </div>
-            </div>
-            <div class="direction-toggle">
-                <button class="dir-btn active" id="btn-to-ubc">To UBC</button>
-                <button class="dir-btn" id="btn-to-home">To Home</button>
-            </div>
-            
-            <div class="input-group">
-                <div class="input-wrapper">
-                    <input type="text" id="user-question" placeholder="e.g., Should I take the bus or drive today?" autocomplete="off">
-                </div>
-                <button id="ask-btn" type="button">
-                    <span class="btn-text">Ask Assistant</span>
-                    <span class="btn-loader"></span>
-                </button>
-            </div>
+        <div class="col-side">
+          <article class="card map-card" aria-labelledby="map-title">
+            <header class="card-head">
+              <h3 id="map-title">Your stops</h3>
+              <button class="link-btn" id="change-stop-btn">Change stop</button>
+            </header>
+            <div class="map" id="map" role="img" aria-label="Map of your walk to the stop and from the stop"></div>
+            <p class="map-foot small muted" id="map-foot"></p>
+          </article>
 
-            <div class="response-panel" id="response-panel">
-                <div class="response-header">
-                    <span class="badge success" id="res-badge">Optimal Route</span>
-                </div>
-                <h3 class="recommendation" id="res-recommendation">--</h3>
-                <p class="reasoning" id="res-reasoning">--</p>
-                
-                <div class="tags-container">
-                    <span class="tag">Live Transit</span>
-                    <span class="tag">Calendar Synced</span>
-                </div>
+          <article class="card" aria-labelledby="day-title">
+            <header class="card-head">
+              <h3 id="day-title">Today</h3>
+              <span class="muted small" id="day-meta"></span>
+            </header>
+            <ul class="day" id="day"></ul>
+          </article>
+
+          <article class="card ask" aria-labelledby="ask-title">
+            <header class="card-head">
+              <h3 id="ask-title">Ask about this trip</h3>
+              <span class="muted small">Answers use the plan above</span>
+            </header>
+            <div class="suggestions" id="suggestions">
+              <button class="chip-btn">Can I grab a coffee first?</button>
+              <button class="chip-btn">What if I miss this bus?</button>
+              <button class="chip-btn">Is it worth leaving earlier today?</button>
             </div>
+            <form class="ask-form" id="ask-form">
+              <label for="ask-input" class="sr-only">Your question</label>
+              <input id="ask-input" maxlength="500" autocomplete="off" placeholder="Ask anything about getting there">
+              <button class="btn btn-primary" id="ask-btn" type="submit">Ask</button>
+            </form>
+            <div class="answer" id="answer" aria-live="polite" hidden></div>
+          </article>
         </div>
+      </div>
+    </section>
+  </main>
 
-        <div id="calendar-widget" class="dashboard-card" style="display: none; margin-top: 1.5rem;">
-            <div class="card-header">
-                <h3>Upcoming Schedule</h3>
-            </div>
-            <ul id="events-list" class="events-list">
-                </ul>
+  <!-- ============ Place editor ============ -->
+  <dialog id="place-dialog" class="sheet" aria-labelledby="place-title">
+    <form method="dialog" class="sheet-inner" id="place-form">
+      <header class="sheet-head">
+        <h2 id="place-title">Choose a place</h2>
+        <button class="icon-btn" value="cancel" aria-label="Close">✕</button>
+      </header>
+      <div class="saved-places" id="saved-places" role="list"></div>
+      <div class="search-row">
+        <label for="place-search" class="sr-only">Search an address or building</label>
+        <input id="place-search" type="search" placeholder="Search an address or building" autocomplete="off">
+        <button type="button" class="btn btn-ghost" id="locate-btn">Use my location</button>
+      </div>
+      <div class="presets" id="presets" aria-label="Popular campuses"></div>
+      <ul class="results" id="place-results" role="listbox" aria-label="Search results"></ul>
+      <div class="save-as" id="save-as" hidden>
+        <p class="small muted">Save this place so it's one tap next time:</p>
+        <div class="seg-row">
+          <button type="button" class="chip-btn" data-kind="home">Save as Home</button>
+          <button type="button" class="chip-btn" data-kind="school">Save as School</button>
+          <button type="button" class="chip-btn" data-kind="">Just this trip</button>
         </div>
-    </main>
+      </div>
+    </form>
+  </dialog>
 
-    <div id="settings-modal" class="modal hidden">
-        <div class="modal-content">
-            <h2>📍 Location Settings</h2>
-            <p>Set your daily commute locations to enable proactive AI alerts.</p>
+  <!-- ============ Stop picker ============ -->
+  <dialog id="stop-dialog" class="sheet" aria-labelledby="stop-title">
+    <form method="dialog" class="sheet-inner">
+      <header class="sheet-head">
+        <h2 id="stop-title">Pick your stop</h2>
+        <button class="icon-btn" value="cancel" aria-label="Close">✕</button>
+      </header>
+      <p class="small muted">The planner picks the closest stop a bus actually connects. Pin a different one if you prefer it, for example one with a shelter or a seat.</p>
+      <ul class="stop-list" id="stop-list" role="listbox" aria-label="Nearby stops"></ul>
+      <div class="sheet-foot"><button class="link-btn" id="stop-auto" value="auto">Let the planner choose</button></div>
+    </form>
+  </dialog>
 
-            <div class="input-wrapper">
-                <label>Home Address</label>
-                <input type="text" id="home-address" placeholder="e.g., 123 Main St, Vancouver" autocomplete="off">
-            </div>
-
-            <div class="input-wrapper">
-                <label>University / Work Address</label>
-                <input type="text" id="school-address" placeholder="e.g., UBC Bus Loop, Vancouver" autocomplete="off">
-            </div>
-
-            <div class="modal-actions">
-                <button id="close-modal-btn" type="button" class="btn-secondary">Cancel</button>
-                <button id="save-settings-btn" type="button" class="btn-primary">Save Locations</button>
-            </div>
+  <!-- ============ Settings ============ -->
+  <dialog id="settings-dialog" class="sheet" aria-labelledby="settings-title">
+    <form method="dialog" class="sheet-inner" id="settings-form">
+      <header class="sheet-head">
+        <h2 id="settings-title">Your commute style</h2>
+        <button class="icon-btn" value="cancel" aria-label="Close">✕</button>
+      </header>
+      <label class="field">
+        <span>Arrive early by <output id="buffer-out">5</output> min</span>
+        <input type="range" id="buffer" min="0" max="20" step="1" value="5">
+        <small class="muted">A bus only counts as "On time" if it gets you there with this much to spare.</small>
+      </label>
+      <fieldset class="field">
+        <legend>Walking pace</legend>
+        <div class="seg-row">
+          <label class="seg"><input type="radio" name="pace" value="relaxed"><span>Relaxed</span></label>
+          <label class="seg"><input type="radio" name="pace" value="normal" checked><span>Normal</span></label>
+          <label class="seg"><input type="radio" name="pace" value="brisk"><span>Brisk</span></label>
         </div>
-    </div>
+      </fieldset>
+      <label class="field">
+        <span>Heads-up <output id="remind-out">5</output> min before it's time to leave</span>
+        <input type="range" id="remind" min="0" max="20" step="1" value="5">
+      </label>
+      <p class="small muted" id="notif-state"></p>
+      <div class="sheet-foot">
+        <button class="btn btn-primary" value="save">Save</button>
+      </div>
+    </form>
+  </dialog>
 
-    <div id="map" style="width: 100%; height: 400px; border-radius: 8px;"></div>
-
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
-    <script src="script.js"></script>
+  <div class="toasts" id="toasts" aria-live="assertive"></div>
 </body>
 </html>

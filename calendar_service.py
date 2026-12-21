@@ -14,7 +14,7 @@ class CalendarService:
             "timeMax": tomorrow,
             "singleEvents": "true",
             "orderBy": "startTime",
-            "maxResults": 3
+            "maxResults": 10
         }
         
         headers = {
@@ -31,13 +31,20 @@ class CalendarService:
                     
                     parsed_events = []
                     for event in events:
-                        title = event.get("summary", "Busy")
-                        start_time = event["start"].get("dateTime", event["start"].get("date"))
-                        parsed_events.append({"title": title, "start": start_time})
+                        # All-day events (no dateTime) are not something you commute to.
+                        start_time = event.get("start", {}).get("dateTime")
+                        if not start_time:
+                            continue
+                        parsed_events.append({
+                            "title": event.get("summary", "Busy"),
+                            "start": start_time,
+                            "end": event.get("end", {}).get("dateTime"),
+                            "location": event.get("location"),
+                        })
                         
                     return parsed_events
                 else:
-                    print(f"Google API Error: {response.text}")
+                    print(f"Google Calendar API error: {response.status_code}")
                     return []
             except Exception as e:
                 print(f"Calendar fetch error: {e}")

@@ -43,3 +43,10 @@ ALLOWED_ORIGINS = [
 SESSION_TTL_HOURS = int(os.getenv("SESSION_TTL_HOURS", "12"))
 CHAT_LIMIT_PER_HOUR = int(os.getenv("CHAT_LIMIT_PER_HOUR", "30"))
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./transit.db")
+
+# Times shown to users, and GTFS times without an offset, are in this zone.
+LOCAL_TZ = os.getenv("LOCAL_TZ", "America/Vancouver")
+# Address search prefers results inside this box (min lon, min lat, max lon, max lat).
+SEARCH_VIEWBOX = os.getenv("SEARCH_VIEWBOX", "-123.33,49.0,-122.4,49.42")
+SEARCH_COUNTRY = os.getenv("SEARCH_COUNTRY", "ca")
+DEMO_LIMIT_PER_HOUR = int(os.getenv("DEMO_LIMIT_PER_HOUR", "120"))

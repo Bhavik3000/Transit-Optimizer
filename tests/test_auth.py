@@ -60,6 +60,12 @@ def test_unverified_google_email_is_rejected(client, monkeypatch):
         ("post", "/update-settings", {"home_address": "a", "school_address": "b"}),
         ("post", "/sync-calendar", {"access_token": "t"}),
         ("get", "/transit/some-stop", None),
+        ("get", "/me", None),
+        ("put", "/places/home", {"lat": 1, "lon": 2}),
+        ("put", "/preferences", {"buffer_min": 5}),
+        ("get", "/geocode?q=ubc+bus+loop", None),
+        ("get", "/stops/nearby?lat=49.2&lon=-123.1", None),
+        ("post", "/plan", {"origin": {"lat": 1, "lon": 2}, "destination": {"lat": 1, "lon": 2}}),
     ],
 )
 def test_endpoints_require_a_session(client, method, path, body):
@@ -78,11 +84,7 @@ def test_tampered_session_token_is_rejected(client, google_accepts):
 
 
 def test_chat_uses_the_session_user(client, google_accepts, monkeypatch):
-    async def fake_buses(stop_id):
-        return {"stop_id": stop_id, "next_buses": []}
-
-    monkeypatch.setattr(main.TransitService, "get_next_buses", fake_buses)
-    monkeypatch.setattr(main.AIService, "get_commute_advice", lambda **kw: "Leave at 8:10")
+    monkeypatch.setattr(main.AIService, "explain", lambda *a, **kw: "Leave at 8:10")
     token = login(client)
 
     res = client.post(
@@ -91,7 +93,7 @@ def test_chat_uses_the_session_user(client, google_accepts, monkeypatch):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert res.status_code == 200
-    assert res.json() == {"reply": "Leave at 8:10"}
+    assert res.json()["reply"] == "Leave at 8:10"
 
 
 def test_rate_limiter_blocks_after_limit():
