@@ -36,6 +36,8 @@ Transit Optimizer merges your calendar, live bus departures and the weather into
 - **"I'm leaving" trip mode.** A full-screen live view: walk, wait, ride, walk, with a moving bus, the countdown to the bus, Share ETA and "I missed it".
 - **On-time streak and minutes won back.** A private, on-device tally of days you left on time and how much later the plan let you leave than the first bus that would have worked. Small celebrations at milestones.
 - **Motion with meaning.** Rolling countdown digits, a pulsing "now" dot and a leave marker on the runway, staggered card entrances, a pulse and a vibration when it's time to go. All disabled under "reduce motion".
+- **Plan tonight for tomorrow.** If your next class is tomorrow morning, the plan uses the timetable around that time and says so; live times take over about two hours before.
+- **Honest about slow or missing connections.** A "waking the server" notice during free-tier cold starts, an offline notice, and installable as an app (PWA with proper icons).
 - **Try before signing in.** A demo runs the real planner on simulated buses and a sample day, with no keys spent.
 - **Accessible by default.** Keyboard and screen-reader friendly, respects light/dark and reduced-motion settings, large tap targets, mobile-first layout, installable PWA.
 
@@ -108,7 +110,12 @@ Browser (static PWA, ES modules, no build)          FastAPI backend (Render)
    uvicorn main:app --reload --port 8000
    python -m http.server 5500        # in another terminal
    ```
+   No keys yet? `python scripts/dev_server.py` runs the whole API with simulated buses, a stand-in for Google sign-in (`{"credential": "dev"}`) and plan-based answers instead of Gemini.
 4. Open http://localhost:5500 (the frontend talks to `localhost:8000` automatically) and click **Try the live demo**, or add `?demo` to the URL.
+
+## Deploying
+
+See [DEPLOY.md](DEPLOY.md): key rotation, Render (`render.yaml`), Neon Postgres, Google OAuth origins, Vercel, and `scripts/smoke_test.py` to check a deployment.
 
 ## Tests
 

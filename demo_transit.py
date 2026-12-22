@@ -64,13 +64,14 @@ class DemoTransit:
 
     @staticmethod
     async def departures(stop_id: str, next_seconds: int = 7200, which: str = "departure",
-                         now: datetime | None = None) -> list[Departure]:
+                         now: datetime | None = None, start_at: datetime | None = None) -> list[Departure]:
         now = now or datetime.now(timezone.utc)
         stop = next((s for s in _STOPS if s["id"] == stop_id), None)
         if stop is None:
             return []
-        horizon = now + timedelta(seconds=next_seconds)
-        anchor = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
+        begin = max(now, start_at) if start_at else now
+        horizon = begin + timedelta(seconds=next_seconds)
+        anchor = begin.replace(minute=0, second=0, microsecond=0) - timedelta(hours=2)
         out: list[Departure] = []
         for route in stop["routes"]:
             to_ubc, away, every, ride = _LINES[route]
@@ -88,7 +89,7 @@ class DemoTransit:
                     when = base + timedelta(minutes=extra + delay)
                     if when > horizon:
                         break
-                    if when < now - timedelta(minutes=5):
+                    if when < begin - timedelta(minutes=5):
                         continue
                     out.append(Departure(
                         trip_id=trip, route=route, headsign=to_ubc if direction == "W" else away,

@@ -7,8 +7,16 @@
   <meta name="description" content="Your classes, live buses and the weather, turned into one answer: the latest moment you can leave and still be on time.">
   <meta name="theme-color" content="#0c0f14" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f4f6fa" media="(prefers-color-scheme: light)">
+  <!-- The backend URL. Change this one line if the API moves. -->
+  <meta name="api-base" content="https://transit-optimizer-ai-backend.onrender.com">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Leave">
+  <meta property="og:title" content="Transit Optimizer · know when to leave">
+  <meta property="og:description" content="Your classes, live buses and the weather, turned into one answer: the latest moment you can leave.">
+  <meta property="og:image" content="icons/icon-512.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
@@ -20,7 +28,7 @@
   <a class="skip" href="#main">Skip to content</a>
 
   <header class="topbar">
-    <a class="brand" href="./" aria-label="Transit Optimizer home">
+    <a class="brand" href="./">
       <img src="icon.svg" alt="" width="28" height="28">
       <span>Transit<b>Optimizer</b></span>
     </a>
@@ -34,6 +42,7 @@
         <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
         <span class="label">Settings</span>
       </button>
+      <button class="text-btn" id="install-btn" hidden>Install app</button>
       <button class="text-btn" id="signout-btn" hidden>Sign out</button>
     </div>
   </header>
@@ -42,6 +51,8 @@
     <strong>Demo</strong> Buses and classes are simulated, the planner is real.
     <button class="link-btn" id="demo-exit">Sign in for live TransLink data</button>
   </div>
+
+  <div class="status-banner" id="status-banner" role="status" hidden></div>
 
   <main id="main">
     <!-- ============ Landing ============ -->
@@ -82,6 +93,7 @@
 
     <!-- ============ App ============ -->
     <section id="app" class="app" hidden>
+      <h1 class="sr-only">Transit Optimizer: when to leave</h1>
       <form class="tripbar" id="tripbar" aria-label="Trip">
         <div class="trip-ends">
           <button type="button" class="place-btn" id="from-btn" aria-haspopup="dialog">
@@ -116,7 +128,7 @@
               <p class="hero-kicker" id="hero-kicker">Leave in</p>
               <span class="pill" id="hero-pill"></span>
             </div>
-            <h2 class="countdown" id="hero-title"><span id="countdown" aria-hidden="true">--</span><span class="sr-only" id="countdown-sr"></span></h2>
+            <h2 class="countdown" id="hero-title"><span id="countdown" aria-hidden="true">--</span><span class="sr-only" id="countdown-sr">Leave time</span></h2>
             <p class="hero-sub" id="hero-sub">&nbsp;</p>
 
             <div class="runway" id="runway" aria-hidden="true"></div>
@@ -137,9 +149,9 @@
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v14"/></svg>
                 <span>Share ETA</span>
               </button>
-              <button class="btn btn-ghost" id="refresh-btn" aria-label="Refresh live times">
+              <button class="btn btn-ghost" id="refresh-btn" title="Refresh live times">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>
-                <span class="updated" id="updated">Live</span>
+                <span class="sr-only">Refresh times: </span><span class="updated" id="updated">Live</span>
               </button>
             </div>
             <p class="stats" id="stats" hidden></p>
@@ -162,7 +174,7 @@
               <h3 id="map-title">Your stops</h3>
               <button class="link-btn" id="change-stop-btn">Change stop</button>
             </header>
-            <div class="map" id="map" role="img" aria-label="Map of your walk to the stop and from the stop"></div>
+            <div class="map" id="map" role="region" aria-label="Map of your walk to the stop and from the stop"></div>
             <p class="map-foot small muted" id="map-foot"></p>
           </article>
 

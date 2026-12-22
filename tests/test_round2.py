@@ -48,8 +48,8 @@ def offline(monkeypatch):
 
 class FixedDemo(DemoTransit):
     @staticmethod
-    async def departures(stop_id, next_seconds=7200, which="departure", now=None):
-        return await DemoTransit.departures(stop_id, next_seconds, which, now=NOW)
+    async def departures(stop_id, next_seconds=7200, which="departure", now=None, start_at=None):
+        return await DemoTransit.departures(stop_id, next_seconds, which, now=NOW, start_at=start_at)
 
 
 def test_ics_expands_weekly_lecture_and_skips_all_day_and_cancelled():
@@ -123,6 +123,32 @@ def test_day_chain_walks_on_campus_then_buses_home():
 
 def test_day_chain_far_future_leg_says_later():
     legs = [{"origin": DEMO_PLACES["school"], "destination": DEMO_PLACES["home"],
-             "depart_after": NOW + timedelta(hours=12)}]
+             "depart_after": NOW + timedelta(hours=40)}]
     out = asyncio.run(trip_service.plan_day(FixedDemo, legs, now=NOW))
     assert out[0]["mode"] == "later"
+
+
+def test_plans_tomorrows_class_from_the_schedule_tonight():
+    """At 11 PM, a 9:30 AM class tomorrow gets a real plan, labelled as schedule-based."""
+    class_at = NOW + timedelta(hours=14)
+    plan = asyncio.run(trip_service.build_plan(
+        FixedDemo, DEMO_PLACES["home"], DEMO_PLACES["school"], arrive_by=class_at, now=NOW))
+    rec = plan["recommended"]
+    assert plan["ahead"] is True
+    assert rec is not None and rec["status"] == "comfortable"
+    leave = datetime.fromisoformat(rec["leave_at"])
+    assert class_at - timedelta(hours=2) < leave < class_at
+
+
+def test_transitland_far_window_uses_date_and_clock_params(monkeypatch):
+    import transit_service
+    seen = {}
+
+    async def fake_get(path, params):
+        seen.update(params)
+        return {"stops": []}
+    monkeypatch.setattr(transit_service.TransitService, "_get", staticmethod(fake_get))
+    transit_service._departures_cache.clear()
+    start = datetime.now(timezone.utc) + timedelta(hours=10)
+    asyncio.run(transit_service.TransitService.departures("s1", 3600, start_at=start))
+    assert "date" in seen and "start_time" in seen and "next" not in seen

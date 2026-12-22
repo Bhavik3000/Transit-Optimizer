@@ -40,6 +40,10 @@ ALLOWED_ORIGINS = [
     if origin.strip()
 ]
 
+# Optional regex for extra origins, e.g. Vercel preview deployments:
+#   https://transit-optimizer-[a-z0-9-]+\.vercel\.app
+ALLOWED_ORIGIN_REGEX = os.getenv("ALLOWED_ORIGIN_REGEX") or None
+
 SESSION_TTL_HOURS = int(os.getenv("SESSION_TTL_HOURS", "12"))
 CHAT_LIMIT_PER_HOUR = int(os.getenv("CHAT_LIMIT_PER_HOUR", "30"))
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./transit.db")

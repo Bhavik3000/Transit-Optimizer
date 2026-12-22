@@ -21,8 +21,8 @@ def no_network_weather(monkeypatch):
 
 class FixedDemo(DemoTransit):
     @staticmethod
-    async def departures(stop_id, next_seconds=7200, which="departure", now=None):
-        return await DemoTransit.departures(stop_id, next_seconds, which, now=NOW)
+    async def departures(stop_id, next_seconds=7200, which="departure", now=None, start_at=None):
+        return await DemoTransit.departures(stop_id, next_seconds, which, now=NOW, start_at=start_at)
 
 
 def run(coro):

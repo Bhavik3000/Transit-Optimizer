@@ -21,6 +21,8 @@ from weather_service import get_weather
 SEARCH_RADIUS_M = 800
 MAX_PAIRS_TO_PROBE = 4
 MAX_HORIZON_S = 8 * 3600
+FAR_AHEAD_S = 3 * 3600  # beyond this, plan from the schedule around the target time
+DAY_PLAN_LIMIT_S = 36 * 3600
 WALK_ONLY_M = 1200  # closer than this, walking beats waiting for a bus
 
 
@@ -41,7 +43,8 @@ def match_trips(board: list[Departure], alight: list[Departure]) -> list[Departu
 
 
 async def suggest_stops(provider, origin: dict, dest: dict, pace: str = "normal",
-                        board: dict | None = None, alight: dict | None = None) -> dict:
+                        board: dict | None = None, alight: dict | None = None,
+                        start_at: datetime | None = None) -> dict:
     """Choose the stop pair that minimises walking among pairs that a bus actually connects.
 
     A stop the student pinned (board or alight) is kept fixed and only the other end is chosen.
@@ -73,7 +76,8 @@ async def suggest_stops(provider, origin: dict, dest: dict, pace: str = "normal"
     # reliable test is whether the same trip calls at both, in the right order.
     for o, d in pairs[:MAX_PAIRS_TO_PROBE]:
         board, alight = await asyncio.gather(
-            provider.departures(o["id"], 7200), provider.departures(d["id"], 10800, which="arrival"),
+            provider.departures(o["id"], 7200, start_at=start_at),
+            provider.departures(d["id"], 10800, which="arrival", start_at=start_at),
         )
         if match_trips(board, alight):
             return {"board": o, "alight": d, "verified": True, "candidates": candidates}
@@ -99,23 +103,32 @@ async def build_plan(
     now = now or datetime.now(timezone.utc)
     zone = ZoneInfo(tz or config.LOCAL_TZ)
 
+    # Which window of buses matters. Normally "from now". When the target is
+    # hours away (tonight, planning tomorrow's 9 AM class) only the buses
+    # around that time are fetched; those are schedule times, not live ones.
+    anchor = arrive_by or (depart_after + timedelta(minutes=60) if depart_after else None)
+    start_at = None
+    horizon = 7200
+    if anchor:
+        lead = (anchor - now).total_seconds()
+        if lead > FAR_AHEAD_S:
+            start_at = (arrive_by - timedelta(minutes=150)) if arrive_by else (depart_after - timedelta(minutes=10))
+            horizon = 4 * 3600
+        else:
+            horizon = int(min(MAX_HORIZON_S, max(7200, lead + 1800)))
+
     verified = None
     candidates: list[dict] = []
     if not board_stop or not alight_stop:
-        pick = await suggest_stops(provider, origin, dest, pace, board_stop, alight_stop)
+        pick = await suggest_stops(provider, origin, dest, pace, board_stop, alight_stop, start_at)
         board_stop, alight_stop = pick["board"], pick["alight"]
         verified = pick["verified"]
         candidates = pick["candidates"]
 
-    # Look far enough ahead to reach the target time (2 to 6 hours).
-    horizon = 7200
-    anchor = arrive_by or (depart_after + timedelta(minutes=60) if depart_after else None)
-    if anchor:
-        horizon = int(min(MAX_HORIZON_S, max(7200, (anchor - now).total_seconds() + 1800)))
     weather_task = asyncio.create_task(get_weather(origin["lat"], origin["lon"]))
     board, alight = await asyncio.gather(
-        provider.departures(board_stop["id"], horizon),
-        provider.departures(alight_stop["id"], horizon + 3600, which="arrival"),
+        provider.departures(board_stop["id"], horizon, start_at=start_at),
+        provider.departures(alight_stop["id"], horizon + 3600, which="arrival", start_at=start_at),
     )
     weather = await weather_task
 
@@ -148,8 +161,18 @@ async def build_plan(
     start = max(0, min(i - 3, len(ahead) - 6))
     options = missed + ahead[start:start + 6]
 
+    today = now.astimezone(zone).date()
+    named_days: set = set()
+
     def fmt(dt: datetime) -> str:
-        return dt.astimezone(zone).strftime("%-I:%M %p")
+        """Clock time; the day ("tomorrow") is named only the first time it comes up."""
+        local = dt.astimezone(zone)
+        clock = local.strftime("%-I:%M %p")
+        days = (local.date() - today).days
+        if days == 0 or local.date() in named_days:
+            return clock
+        named_days.add(local.date())
+        return f"{clock} tomorrow" if days == 1 else f"{clock} {local.strftime('%A')}"
 
     return {
         "generated_at": now.isoformat(),
@@ -173,9 +196,11 @@ async def build_plan(
         "safer": planner.serialize(picks["safer"]),
         "if_missed": planner.serialize(picks["if_missed"]),
         "summary": planner.summarize(rec, picks["if_missed"], arrive_by, target_label, fmt),
-        "tips": (["Exam mode: this bus has an on-time bus right behind it, so one miss won't make you late."]
-                 if robust and rec and rec.status == planner.Status.COMFORTABLE else []) + planner.nudges(weather, rec, walk_to),
+        "tips": [tip for tip in (["Exam mode: this bus has an on-time bus right behind it, so one miss won't make you late."]
+                 if robust and rec and rec.status == planner.Status.COMFORTABLE else []) + planner.nudges(weather, rec, walk_to)
+                 if not (start_at and tip.startswith("No live tracking"))],
         "realtime": any(o.realtime for o in options),
+        "ahead": start_at is not None,
     }
 
 
@@ -205,7 +230,7 @@ async def plan_day(provider, legs: list[dict], buffer_min: float = 5.0, pace: st
                         "arrive_at": (start + timedelta(minutes=minutes)).isoformat()})
             continue
         anchor = arrive_by or depart_after or now
-        if (anchor - now).total_seconds() > MAX_HORIZON_S:
+        if (anchor - now).total_seconds() > DAY_PLAN_LIMIT_S:
             out.append({**base, "mode": "later",
                         "message": "Live times for this trip appear closer to the time."})
             continue

@@ -3,8 +3,8 @@
 // State flows one way: user action -> state change -> refreshPlan() -> render().
 // The backend computes every time; this file only displays and schedules.
 
-import { api, session, GOOGLE_CLIENT_ID, ApiError } from "./api.js";
-import { el, fmtTime, fmtDuration, fmtDistance, minutesUntil, toast, STATUS_TEXT } from "./format.js";
+import { api, session, GOOGLE_CLIENT_ID, ApiError, warmUp } from "./api.js";
+import { el, fmtTime, fmtWhen, dayWord, fmtDuration, fmtDistance, minutesUntil, toast, STATUS_TEXT } from "./format.js";
 import { renderMap } from "./map.js";
 import * as notify from "./notify.js";
 import { localAnswer } from "./answers.js";
@@ -91,7 +91,52 @@ window.addEventListener("signedout", () => {
   showLanding();
 });
 
+warmUp();
 boot();
+
+/* ---------- Connection status: sleeping server, offline ---------- */
+
+let slowCount = 0;
+function setStatus() {
+  const box = $("status-banner");
+  if (!navigator.onLine) {
+    box.textContent = "You're offline. Showing your last plan; times won't update until you reconnect.";
+    box.dataset.kind = "offline";
+    box.hidden = false;
+  } else if (slowCount > 0) {
+    box.textContent = "Waking the server up… Free hosting naps when nobody's used it for a while. This takes up to a minute, once.";
+    box.dataset.kind = "waking";
+    box.hidden = false;
+  } else {
+    box.hidden = true;
+  }
+}
+window.addEventListener("api-slow", (e) => {
+  slowCount = Math.max(0, slowCount + (e.detail ? 1 : -1));
+  setStatus();
+});
+window.addEventListener("offline", setStatus);
+window.addEventListener("online", () => {
+  setStatus();
+  if (!$("app").hidden) refreshPlan({ quiet: true });
+});
+setStatus();
+
+/* ---------- Install as an app (Android/desktop Chrome, Edge) ---------- */
+
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  $("install-btn").hidden = false;
+});
+$("install-btn").addEventListener("click", async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => null);
+  installPrompt = null;
+  $("install-btn").hidden = true;
+});
 
 async function boot() {
   wireStaticUi();
@@ -292,7 +337,7 @@ function renderTrip() {
   set("from-btn", "from-name", state.from, "Where from?");
   set("to-btn", "to-name", state.to, "Where to?");
   const ev = nextEvent();
-  $("target-event-label").textContent = ev ? `${ev.title.split("·")[0].trim()} · ${fmtTime(ev.start)}` : "Next class";
+  $("target-event-label").textContent = ev ? `${ev.title.split("·")[0].trim()} · ${fmtWhen(ev.start)}` : "Next class";
   $("target-time").hidden = state.targetMode !== "time";
 }
 
@@ -310,6 +355,7 @@ function renderHero() {
     kicker.textContent = "Let's set up your commute";
     delete count.dataset.value;
     count.textContent = !state.from ? "Where from?" : "Where to?";
+    $("countdown-sr").textContent = kicker.textContent + (count.textContent.length > 2 ? `: ${count.textContent}` : "");
     count.style.fontSize = "clamp(2rem, 6vw, 3rem)";
     sub.replaceChildren("Pick a place, a campus, or use your current location. You can save Home and School for one-tap trips.");
     pill.textContent = "";
@@ -328,6 +374,7 @@ function renderHero() {
     kicker.textContent = state.loading ? "Checking live buses" : "Couldn't plan this trip";
     delete count.dataset.value;
     count.textContent = state.loading ? "--" : "–";
+    $("countdown-sr").textContent = kicker.textContent + (count.textContent.length > 2 ? `: ${count.textContent}` : "");
     sub.textContent = state.loading ? "Reading departures, your calendar and the weather." : state.error || "";
     pill.textContent = "";
     pill.className = "pill";
@@ -343,6 +390,7 @@ function renderHero() {
     kicker.textContent = "No buses right now";
     delete count.dataset.value;
     count.textContent = "–";
+    $("countdown-sr").textContent = kicker.textContent + (count.textContent.length > 2 ? `: ${count.textContent}` : "");
     sub.textContent = "Nothing leaves this stop in the next two hours. Try another stop, or check again later.";
     pill.className = "pill missed";
     pill.textContent = "No service";
@@ -356,7 +404,12 @@ function renderHero() {
   const left = minutesUntil(opt.leave_at);
   const picked = state.selectedTrip && state.selectedTrip !== p.recommended?.trip_id;
   kicker.textContent = picked ? "Your pick · leave in" : "Leave in";
-  if (left <= 0.5) {
+  if (left > 180) {
+    // Hours away (planning tonight for tomorrow): a clock time reads better than "11 h 20 min".
+    const [clock, ampm] = fmtTime(opt.leave_at).split(" ");
+    roll(count, clock, ampm || "");
+    kicker.textContent = `${dayWord(opt.leave_at) || "Later today"}, leave at`;
+  } else if (left <= 0.5) {
     roll(count, "Now");
     kicker.textContent = picked ? "Your pick" : "Time to go";
   } else if (left < 60) {
@@ -370,8 +423,9 @@ function renderHero() {
   const srText = left <= 0.5 ? "Leave now" : `Leave in ${fmtDuration(Math.floor(left))}, at ${fmtTime(opt.leave_at)}`;
   if ($("countdown-sr").textContent !== srText) $("countdown-sr").textContent = srText;
 
+  const day = dayWord(opt.leave_at);
   sub.replaceChildren(
-    "Leave at ", el("strong", {}, fmtTime(opt.leave_at)),
+    day ? `Leave ${day === "Tomorrow" ? "tomorrow" : `on ${day}`} at ` : "Leave at ", el("strong", {}, fmtTime(opt.leave_at)),
     ` for the ${opt.route} at ${fmtTime(opt.depart_at)} from ${p.board_stop.name}.`,
   );
 
@@ -409,7 +463,8 @@ function renderHero() {
 function renderRunway(opt, p) {
   const legs = opt.legs;
   const free = Math.max(0, Math.floor(minutesUntil(opt.leave_at)));
-  const parts = [{ cls: "seg-free", min: free, label: "yours", strong: fmtDuration(free) }];
+  // Hours away (planned the night before), free time would swamp the bar: show only the trip.
+  const parts = free > 180 ? [] : [{ cls: "seg-free", min: free, label: "yours", strong: fmtDuration(free) }];
   parts.push({ cls: "seg-walk", min: legs[0].minutes + legs[1].minutes, label: "walk", strong: fmtDuration(legs[0].minutes + legs[1].minutes) });
   parts.push({ cls: "seg-ride", min: legs[2].minutes, label: `on the ${opt.route}${opt.ride_estimated ? " (est.)" : ""}`, strong: fmtDuration(legs[2].minutes) });
   parts.push({ cls: "seg-walk", min: legs[3].minutes, label: "walk", strong: fmtDuration(legs[3].minutes) });
@@ -459,7 +514,7 @@ function renderOptions() {
       },
       el("span", { class: "route" }, o.route),
       el("span", { class: "opt-main" },
-        el("span", { class: "when" }, o.status === "missed" ? "Just missed" : minutesUntil(o.leave_at) < 1 ? "Leave now" : `Leave in ${fmtDuration(Math.floor(minutesUntil(o.leave_at)))}`, t && el("span", { class: "opt-tag" }, t)),
+        el("span", { class: "when" }, o.status === "missed" ? "Just missed" : minutesUntil(o.leave_at) < 1 ? "Leave now" : minutesUntil(o.leave_at) > 180 ? `Leave ${fmtWhen(o.leave_at).replace("Tomorrow", "tomorrow")}` : `Leave in ${fmtDuration(Math.floor(minutesUntil(o.leave_at)))}`, t && el("span", { class: "opt-tag" }, t)),
         el("span", { class: "detail" }, detail)),
       el("span", { class: `pill ${o.status}` }, slackText(o))));
   }));
@@ -480,6 +535,7 @@ function renderTips() {
     extra.push("We couldn't confirm that a bus from this stop reaches your destination. It may be the stop for the other direction: check “Change stop”.");
   }
   if (state.error && state.plan) extra.push(`Couldn't refresh: ${state.error} Showing the last plan.`);
+  if (state.plan?.ahead) extra.push("Planned from the timetable. Live bus times kick in about two hours before, so check again in the morning.");
   $("tips").replaceChildren(...[...extra, ...tips].map((t) => el("li", {}, t)));
 }
 
@@ -666,7 +722,7 @@ function wireStaticUi() {
     state.feeds = [];
     mergeEvents();
     notify.disarm();
-    google.accounts?.id?.disableAutoSelect?.();
+    window.google?.accounts?.id?.disableAutoSelect?.();
     showLanding();
   });
 
@@ -862,7 +918,7 @@ function wirePlaceDialog() {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         $("locate-btn").textContent = "Use my location";
-        choosePlace({ label: "Current location", lat: pos.coords.latitude, lon: pos.coords.longitude }, false);
+        offerSave({ label: "Current location", lat: pos.coords.latitude, lon: pos.coords.longitude });
       },
       () => {
         $("locate-btn").textContent = "Use my location";

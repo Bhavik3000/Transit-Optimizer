@@ -6,3 +6,4 @@ transit.db
 credentials.json
 token.json
 tests/test.db
+dev.db

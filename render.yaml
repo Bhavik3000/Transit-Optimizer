@@ -1,0 +1,28 @@
+# Render Blueprint: New > Blueprint in the Render dashboard, pick this repo.
+# Secrets are marked sync: false, so Render asks for them and never stores them in git.
+services:
+  - type: web
+    name: transit-optimizer-ai-backend
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.1"
+      - key: GEMINIAI_API_KEY
+        sync: false
+      - key: TRANSITLAND_API_KEY
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false   # a Postgres URL (Neon or Supabase free tier); SQLite on Render is wiped on every deploy
+      - key: ALLOWED_ORIGINS
+        value: https://transit-optimizer.vercel.app,http://localhost:5500
+      - key: ALLOWED_ORIGIN_REGEX
+        value: https://transit-optimizer-[a-z0-9-]+\.vercel\.app
+      - key: LOCAL_TZ
+        value: America/Vancouver

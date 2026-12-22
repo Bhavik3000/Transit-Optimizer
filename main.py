@@ -40,6 +40,7 @@ app = FastAPI(title="Transit Optimizer API", version="2.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=config.ALLOWED_ORIGINS,
+    allow_origin_regex=config.ALLOWED_ORIGIN_REGEX,
     allow_credentials=False,  # auth uses a bearer token, not cookies
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Authorization", "Content-Type"],
@@ -179,6 +180,12 @@ def _now_local() -> str:
 
 
 # ---------- Public ----------
+
+@app.get("/health")
+def health():
+    """Cheap liveness check for Render's health check and the frontend's warm-up ping."""
+    return {"ok": True}
+
 
 @app.get("/")
 def read_root():

@@ -6,6 +6,18 @@ const timeFmt = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit"
 export const toDate = (iso) => (iso instanceof Date ? iso : new Date(iso));
 export const fmtTime = (iso) => (iso ? timeFmt.format(toDate(iso)) : "--");
 
+const dayFmt = new Intl.DateTimeFormat([], { weekday: "long" });
+/** "Tomorrow" / "Wednesday" for a time on another day, "" for today. */
+export function dayWord(iso) {
+  const d = toDate(iso), now = new Date();
+  const days = Math.round((new Date(d.toDateString()) - new Date(now.toDateString())) / 864e5);
+  if (days === 0) return "";
+  if (days === 1) return "Tomorrow";
+  return dayFmt.format(d);
+}
+/** "8:12 AM", or "Tomorrow 8:12 AM" when it isn't today. */
+export const fmtWhen = (iso) => (iso ? [dayWord(iso), fmtTime(iso)].filter(Boolean).join(" ") : "--");
+
 export function minutesUntil(iso, now = Date.now()) {
   return (toDate(iso).getTime() - now) / 60000;
 }

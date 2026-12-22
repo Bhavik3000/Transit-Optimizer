@@ -132,3 +132,7 @@ def test_demo_day_plan(client):
 
 def test_features_flags_push_off_without_keys(client):
     assert client.get("/features").json()["push"] is False
+
+
+def test_health_is_public_and_cheap(client):
+    assert client.get("/health").json() == {"ok": True}

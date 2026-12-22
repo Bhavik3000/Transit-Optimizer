@@ -1,0 +1,10 @@
+# Vercel serves only the static frontend; the API runs on Render.
+*.py
+scripts/
+tests/
+requirements*.txt
+render.yaml
+.python-version
+.github/
+docs/
+*.db
