@@ -399,6 +399,26 @@ function renderHero() {
     actions.forEach((b) => (b.disabled = true));
     return;
   }
+  if (p.stop_choices?.length && !state.from.board_stop) {
+    // We couldn't confirm which side of the street goes the right way. Ask
+    // instead of counting down to a bus that might be heading the other way.
+    kicker.textContent = "Which way is your bus?";
+    delete count.dataset.value;
+    count.textContent = "Pick your stop";
+    count.style.fontSize = "clamp(2rem, 6vw, 3rem)";
+    $("countdown-sr").textContent = "Pick your stop: we couldn't confirm which direction goes to your destination";
+    sub.textContent = "Live data couldn't confirm which stop's buses reach your destination. Tap the one heading your way; we'll remember it.";
+    pill.className = "pill check";
+    pill.textContent = "Check direction";
+    hero.classList.remove("urgent");
+    $("runway").replaceChildren();
+    $("runway-legend").replaceChildren(el("li", { style: "width:100%" }, el("ul", { class: "stop-choices" },
+      ...p.stop_choices.map((c) => el("li", {}, el("button", { type: "button", onclick: () => pinStop({ ...c.stop }) },
+        el("span", { class: "head" }, c.heading.length ? c.heading.join(" · ") : (c.stop.routes || []).join(", ")),
+        el("span", { class: "where" }, `${c.stop.name} · ${fmtDistance(c.distance_m)}`)))))));
+    actions.forEach((b) => (b.disabled = true));
+    return;
+  }
   actions.forEach((b) => (b.disabled = false));
 
   const left = minutesUntil(opt.leave_at);
@@ -426,11 +446,11 @@ function renderHero() {
   const day = dayWord(opt.leave_at);
   sub.replaceChildren(
     day ? `Leave ${day === "Tomorrow" ? "tomorrow" : `on ${day}`} at ` : "Leave at ", el("strong", {}, fmtTime(opt.leave_at)),
-    ` for the ${opt.route} at ${fmtTime(opt.depart_at)} from ${p.board_stop.name}.`,
+    ` for the ${opt.route}${opt.headsign ? ` toward ${opt.headsign}` : ""} at ${fmtTime(opt.depart_at)} from ${p.board_stop.name}.`,
   );
 
-  pill.className = `pill ${opt.status}${opt.realtime ? " live" : ""}`;
-  pill.textContent = opt.status === "free"
+  pill.className = !p.stops_verified ? "pill check" : `pill ${opt.status}${opt.realtime ? " live" : ""}`;
+  pill.textContent = !p.stops_verified ? "Direction unconfirmed" : opt.status === "free"
     ? (opt.realtime ? "Live" : "Scheduled")
     : `${STATUS_TEXT[opt.status]}${opt.realtime ? " · live" : ""}`;
 
@@ -531,7 +551,7 @@ function slackText(o) {
 function renderTips() {
   const tips = state.plan?.tips || [];
   const extra = [];
-  if (state.plan && !state.plan.stops_verified) {
+  if (state.plan && !state.plan.stops_verified && !(state.plan.stop_choices?.length && !state.from?.board_stop)) {
     extra.push("We couldn't confirm that a bus from this stop reaches your destination. It may be the stop for the other direction: check “Change stop”.");
   }
   if (state.error && state.plan) extra.push(`Couldn't refresh: ${state.error} Showing the last plan.`);
@@ -556,7 +576,8 @@ function renderMapCard() {
   const walkTo = p.walk_to_stop_min, walkFrom = p.walk_from_stop_min;
   $("map-foot").textContent =
     `${fmtDuration(walkTo)} walk to ${p.board_stop.name}, then ${fmtDuration(walkFrom)} from ${p.alight_stop.name}.` +
-    (state.from.board_stop ? " You pinned this stop." : " Picked automatically.");
+    (state.from.board_stop ? " You pinned this stop."
+      : p.stop_choices?.length ? " Direction not confirmed yet: pick your stop." : " Picked automatically.");
   if (key === lastMapKey) return;
   lastMapKey = key;
   renderMap($("map"), p).then((mode) => {
