@@ -167,16 +167,19 @@ class TransitService:
         asked for by service date and local clock time; those are schedule times.
         """
         now = datetime.now(timezone.utc)
+        # An exchange like UBC sees dozens of buses an hour; a short list would end
+        # before the trip being matched arrives there.
+        limit = 200 if which == "arrival" else 40
         if start_at is None or start_at <= now + timedelta(minutes=5):
             key = ("dep", stop_id, next_seconds, which)
-            params = {"next": next_seconds, "limit": 40}
+            params = {"next": next_seconds, "limit": limit}
         else:
             tz = ZoneInfo(config.LOCAL_TZ)
             local = start_at.astimezone(tz).replace(second=0, microsecond=0)
             end = local + timedelta(seconds=next_seconds)
             end_s = end.strftime("%H:%M:00") if end.date() == local.date() else "23:59:59"
             params = {"date": local.date().isoformat(), "start_time": local.strftime("%H:%M:00"),
-                      "end_time": end_s, "limit": 60}
+                      "end_time": end_s, "limit": max(limit, 60)}
             key = ("dep-at", stop_id, local.isoformat(), next_seconds, which)
 
         async def fetch():

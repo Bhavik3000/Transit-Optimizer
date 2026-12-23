@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 import trip_service
 import weather_service
 from demo_transit import DEMO_PLACES, DemoTransit
+from planner import Departure, haversine_m
 from transit_service import parse_departures, parse_stops
 
 NOW = datetime(2026, 12, 21, 16, 2, tzinfo=timezone.utc)
@@ -127,3 +128,64 @@ def test_pinned_board_stop_gets_a_matching_alight_stop():
         FixedDemo, DEMO_PLACES["home"], DEMO_PLACES["school"], None, board_stop=larch, now=NOW))
     assert plan["stops_verified"] is True
     assert plan["recommended"]["ride_estimated"] is False
+
+
+class BusyExchange:
+    """Langara to UBC: the nearest 49 stop goes the wrong way, and UBC has many bays.
+
+    Every bay is within a short walk of campus, so the shortest-walk pairs all
+    start at the eastbound stop. Only the westbound stop's trips reach UBC.
+    """
+    name = "fake"
+    origin = {"lat": 49.2240, "lon": -123.1080}
+    dest = {"lat": 49.2670, "lon": -123.2470}
+    EB = {"id": "eb", "name": "Eastbound W 49 Ave @ Manitoba St", "lat": 49.2241, "lon": -123.1081, "routes": ["049"]}
+    WB = {"id": "wb", "name": "Westbound W 49 Ave @ Manitoba St", "lat": 49.2245, "lon": -123.1095, "routes": ["049"]}
+    BAYS = [{"id": f"bay{i}", "name": f"UBC Exchange Bay {i}", "lat": 49.2670 + i * 0.0002,
+             "lon": -123.2470, "routes": ["049", "099"]} for i in range(1, 7)]
+    reaches = "bay3"
+
+    @classmethod
+    async def nearby_stops(cls, lat, lon, radius_m=600):
+        stops = [cls.EB, cls.WB] if lat < 49.25 else cls.BAYS
+        return sorted(({**s, "distance_m": round(haversine_m(lat, lon, s["lat"], s["lon"]))} for s in stops),
+                      key=lambda s: s["distance_m"])
+
+    @classmethod
+    async def departures(cls, stop_id, next_seconds=7200, which="departure", start_at=None):
+        out = []
+        for k in range(1, 9):
+            t = NOW + timedelta(minutes=8 * k)
+            if stop_id == "wb":
+                out.append(Departure(f"w{k}", "049", "UBC", t, realtime=True))
+            elif stop_id == "eb":
+                out.append(Departure(f"e{k}", "049", "Metrotown Stn", t, realtime=True))
+            elif stop_id == cls.reaches:
+                out.append(Departure(f"w{k}", "049", "UBC", t + timedelta(minutes=45), realtime=True))
+        return out
+
+
+def test_both_sides_of_the_street_are_tried_before_giving_up():
+    plan = run(trip_service.build_plan(BusyExchange, BusyExchange.origin, BusyExchange.dest,
+                                       arrive_by=None, now=NOW))
+    assert plan["board_stop"]["id"] == "wb"
+    assert plan["stops_verified"] is True
+    assert plan["stop_choices"] == []
+    assert plan["recommended"]["ride_estimated"] is False
+
+
+def test_unconfirmed_direction_offers_a_choice_with_headsigns():
+    class NoMatch(BusyExchange):
+        reaches = "nowhere"
+    plan = run(trip_service.build_plan(NoMatch, NoMatch.origin, NoMatch.dest, arrive_by=None, now=NOW))
+    assert plan["stops_verified"] is False
+    choices = {c["stop"]["id"]: c["heading"] for c in plan["stop_choices"]}
+    assert choices == {"eb": ["049 toward Metrotown Stn"], "wb": ["049 toward UBC"]}
+
+
+def test_pinned_stop_never_asks_again():
+    class NoMatch(BusyExchange):
+        reaches = "nowhere"
+    plan = run(trip_service.build_plan(NoMatch, NoMatch.origin, NoMatch.dest, None,
+                                       board_stop=NoMatch.EB, now=NOW))
+    assert plan["stop_choices"] == []

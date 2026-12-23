@@ -130,7 +130,11 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .lede { font-size: 1.12rem; color: var(--muted); max-width: 36rem; }
 .lede strong { color: var(--text); font-weight: 600; }
 .cta-row { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin: 2rem 0 1rem; }
-.google-btn { min-height: 44px; }
+.google-btn { min-height: 44px; border-radius: 999px; }
+/* Google's button is an iframe whose page uses the default (light) colour scheme.
+   When the embedding element's scheme differs (ours is dark), browsers paint an
+   opaque white backdrop behind the iframe. Matching the scheme keeps it transparent. */
+.google-btn, .google-btn iframe { color-scheme: normal; }
 .fine { font-size: .8rem; color: var(--muted); }
 .value-grid { list-style: none; display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 @media (max-width: 520px) { .value-grid { grid-template-columns: 1fr; } }
@@ -185,6 +189,12 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .pill.tight { --c: var(--tight); }
 .pill.late { --c: var(--late); }
 .pill.missed { --c: var(--missed); }
+.pill.check { --c: var(--tight); }
+.stop-choices { list-style: none; display: grid; gap: .5rem; margin: .25rem 0 0; padding: 0; width: 100%; }
+.stop-choices button { width: 100%; text-align: left; display: grid; gap: .15rem; padding: .75rem 1rem; border-radius: 14px; border: 1px solid var(--line); background: var(--surface-2, transparent); color: var(--text); font: inherit; cursor: pointer; }
+.stop-choices button:hover, .stop-choices button:focus-visible { border-color: var(--accent); }
+.stop-choices .head { font-weight: 600; }
+.stop-choices .where { font-size: .85rem; color: var(--muted); }
 .pill.live::before { animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .25; } }
 

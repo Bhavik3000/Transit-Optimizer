@@ -19,7 +19,7 @@ from planner import Departure, haversine_m
 from weather_service import get_weather
 
 SEARCH_RADIUS_M = 800
-MAX_PAIRS_TO_PROBE = 4
+MAX_STOPS_TO_READ = 6  # per end; each is one departures call, cached
 MAX_HORIZON_S = 8 * 3600
 FAR_AHEAD_S = 3 * 3600  # beyond this, plan from the schedule around the target time
 DAY_PLAN_LIMIT_S = 36 * 3600
@@ -72,17 +72,53 @@ async def suggest_stops(provider, origin: dict, dest: dict, pace: str = "normal"
                                  "Transfers are on the roadmap.")
     pairs.sort(key=lambda p: p[0]["distance_m"] + p[1]["distance_m"])
 
-    # Stops on either side of a street serve opposite directions. The only
-    # reliable test is whether the same trip calls at both, in the right order.
-    for o, d in pairs[:MAX_PAIRS_TO_PROBE]:
-        board, alight = await asyncio.gather(
-            provider.departures(o["id"], 7200, start_at=start_at),
-            provider.departures(d["id"], 10800, which="arrival", start_at=start_at),
-        )
-        if match_trips(board, alight):
+    # Stops on either side of a street serve opposite directions, and a big
+    # exchange like UBC has many bays of which only one may see a given route.
+    # The only reliable test is whether the same trip calls at both stops, in
+    # order. Read each candidate stop once (in parallel, cached), then test
+    # every pair in memory, nearest walk first.
+    origins = list({o["id"]: o for o, _ in pairs}.values())[:MAX_STOPS_TO_READ]
+    dests = list({d["id"]: d for _, d in pairs}.values())[:MAX_STOPS_TO_READ]
+    reads = await asyncio.gather(
+        *(provider.departures(o["id"], 7200, start_at=start_at) for o in origins),
+        *(provider.departures(d["id"], 10800, which="arrival", start_at=start_at) for d in dests),
+        return_exceptions=True,
+    )
+    reads = [[] if isinstance(r, BaseException) else r for r in reads]
+    leaving = {o["id"]: r for o, r in zip(origins, reads)}
+    arriving = {d["id"]: r for d, r in zip(dests, reads[len(origins):])}
+    for o, d in pairs:
+        if o["id"] in leaving and d["id"] in arriving and match_trips(leaving[o["id"]], arriving[d["id"]]):
             return {"board": o, "alight": d, "verified": True, "candidates": candidates}
+    # Nothing matched: offer each nearby boarding stop (its shortest-walk pair).
+    first: dict[str, tuple[dict, dict]] = {}
+    for o, d in pairs:
+        first.setdefault(o["id"], (o, d))
     o, d = pairs[0]
-    return {"board": o, "alight": d, "verified": False, "candidates": candidates}
+    return {"board": o, "alight": d, "verified": False, "candidates": candidates,
+            "choices": await _direction_choices(provider, list(first.values()), start_at)}
+
+
+async def _direction_choices(provider, pairs: list[tuple[dict, dict]], start_at) -> list[dict]:
+    """When no trip could be matched, offer the nearby boarding stops with where their buses head.
+
+    The student can tell "049 toward UBC" from "049 toward Metrotown" at a glance.
+    """
+    pairs = pairs[:4]
+    deps = await asyncio.gather(*(provider.departures(o["id"], 7200, start_at=start_at) for o, _ in pairs),
+                                return_exceptions=True)
+    out = []
+    for (o, d), ds in zip(pairs, deps):
+        common = _common_routes(o, d)
+        heads: list[str] = []
+        if not isinstance(ds, BaseException):
+            for dep in ds:
+                label = f"{dep.route} toward {dep.headsign}" if dep.headsign else dep.route
+                if dep.route in common and label not in heads:
+                    heads.append(label)
+        out.append({"stop": {k: o[k] for k in ("id", "name", "lat", "lon", "routes") if k in o},
+                    "distance_m": o.get("distance_m"), "heading": heads[:2]})
+    return out if len(out) > 1 else []
 
 
 async def build_plan(
@@ -119,11 +155,13 @@ async def build_plan(
 
     verified = None
     candidates: list[dict] = []
+    choices: list[dict] = []
     if not board_stop or not alight_stop:
         pick = await suggest_stops(provider, origin, dest, pace, board_stop, alight_stop, start_at)
         board_stop, alight_stop = pick["board"], pick["alight"]
         verified = pick["verified"]
         candidates = pick["candidates"]
+        choices = pick.get("choices") or []
 
     weather_task = asyncio.create_task(get_weather(origin["lat"], origin["lon"]))
     board, alight = await asyncio.gather(
@@ -183,6 +221,8 @@ async def build_plan(
         "alight_stop": alight_stop,
         "stops_verified": verified if verified is not None else bool(matched),
         "stop_candidates": candidates,
+        # Non-empty only when the direction couldn't be confirmed: the app asks before planning on it.
+        "stop_choices": choices,
         "walk_to_stop_min": round(walk_to, 1),
         "walk_from_stop_min": round(walk_from, 1),
         "buffer_min": buffer_min,
