@@ -1,9 +1,9 @@
 // Service worker: offline app shell, leave alerts from the server, and notification clicks.
 // API calls are never cached: stale bus times are worse than none.
-const CACHE = "to-shell-v7";
+const CACHE = "to-shell-v8";
 const SHELL = ["./", "./index.html", "./styles.css", "./icon.svg", "./manifest.json",
   "./js/app.js", "./js/api.js", "./js/format.js", "./js/map.js", "./js/notify.js", "./js/alerts.js", "./js/answers.js",
-  "./js/fx.js", "./js/trip.js", "./js/itinerary.js", "./js/routes.js",
+  "./js/fx.js", "./js/theme.js", "./js/trip.js", "./js/itinerary.js", "./js/routes.js",
   "./icons/icon-192.png", "./icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
