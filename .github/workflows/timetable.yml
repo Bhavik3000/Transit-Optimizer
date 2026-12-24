@@ -1,0 +1,57 @@
+# Compiles TransLink's timetable and the coffee shop list into one small file and
+# publishes it on the "timetable" release, where the server downloads it.
+# On a pull request that touches the builder it only builds, to prove it still works.
+name: timetable
+
+on:
+  schedule:
+    - cron: "17 10 * * 1,5"   # Mondays and Fridays, early morning in Vancouver
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [scripts/build_timetable.py, timetable.py, requirements-build.txt, .github/workflows/timetable.yml]
+  pull_request:
+    paths: [scripts/build_timetable.py, timetable.py, requirements-build.txt, .github/workflows/timetable.yml]
+
+concurrency:
+  group: timetable-${{ github.ref }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements-build.txt
+      - run: pip install -r requirements-build.txt
+      - run: python scripts/build_timetable.py --out data/timetable.npz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timetable
+          path: data/timetable.npz
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: timetable
+      - run: |
+          gh release view timetable >/dev/null 2>&1 || gh release create timetable --latest=false \
+            --target "$GITHUB_SHA" --title "Timetable data" \
+            --notes "Compiled automatically from TransLink's GTFS timetable and Overture Maps places. The server downloads it; nothing to install."
+          gh release upload timetable timetable.npz --clobber

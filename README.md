@@ -9,10 +9,13 @@ Transit Optimizer merges your calendar, live bus departures and the weather into
 
 ![Desktop, dark theme](docs/screenshots/app-dark.png)
 
+![Routes side by side, and a coffee stop near campus](docs/screenshots/ways-and-coffee.png)
+
 ## Why use it instead of Google Maps or a transit app
 
 | You want to... | Maps / transit apps | Transit Optimizer |
 | :--- | :--- | :--- |
+| Get coffee and still make class | Add a stop, then compare by hand | Finds the shop that costs you the least time, near campus or on the way |
 | Make class on time | Type the destination and an arrival time, every day | Reads your next class from Google Calendar and plans for it automatically |
 | Stay home as long as possible | Suggests the *earliest* route | Recommends the *latest* bus that still arrives with your chosen buffer |
 | Know what happens if you miss it | Search again | Shows "if you miss it" and a "safer" earlier bus up front |
@@ -26,6 +29,8 @@ Transit Optimizer merges your calendar, live bus departures and the weather into
 - **Time runway.** A bar that maps your next hour to space: time that's yours, walk, ride, walk, spare. It answers "can I grab a coffee?" at a glance.
 - **Works backwards from class.** Pick *Next class* (from Google Calendar), *Arrive by* a time, or *Just go*.
 - **Dynamic origin and stops.** Start from Home, School, any searched address, a campus preset or your current location. The planner finds stops near both ends, keeps only pairs that a bus actually connects (same trip seen at both stops, in order), and picks the pair with the least walking. You can pin a different stop, for example one with a shelter.
+- **Transfers and route comparison.** "Ways to get there" shows genuinely different routes side by side (49 direct, Expo Line › R4, ...) with leave time, arrival, transfers and walking. If no single bus goes there, the plan itself uses the best transfer. Every change keeps 3 minutes spare (7 in exam mode), and trip mode tells you the next departure if you miss it.
+- **Coffee first?** Pick Starbucks, Tim Hortons or any coffee shop and see what it costs: near campus ("leave 4 min earlier"), on the way ("leave 14 min earlier") or near home. Tap one and the countdown, map and trip mode follow it.
 - **Real ride times.** The ride is measured by matching the same trip at the boarding and alighting stops, not guessed. If no match is found, it falls back to a distance estimate and labels it.
 - **Minimal map.** MapLibre GL with OpenFreeMap tiles: open source, no API key. A schematic replaces it if tiles can't load.
 - **Smart reminders.** Browser notifications before and at leave time, re-checked against live departures every 30 seconds.
@@ -38,7 +43,7 @@ Transit Optimizer merges your calendar, live bus departures and the weather into
 - **Motion with meaning.** Rolling countdown digits, a pulsing "now" dot and a leave marker on the runway, staggered card entrances, a pulse and a vibration when it's time to go. All disabled under "reduce motion".
 - **Plan tonight for tomorrow.** If your next class is tomorrow morning, the plan uses the timetable around that time and says so; live times take over about two hours before.
 - **Honest about slow or missing connections.** A "waking the server" notice during free-tier cold starts, an offline notice, and installable as an app (PWA with proper icons).
-- **Try before signing in.** A demo runs the real planner on simulated buses and a sample day, with no keys spent.
+- **Try before signing in.** A demo runs the real planner on TransLink's timetable and a sample day, with no keys spent. Overnight, when few buses run, it switches to simulated ones.
 - **Accessible by default.** Keyboard and screen-reader friendly, respects light/dark and reduced-motion settings, large tap targets, mobile-first layout, installable PWA.
 
 ## Design principles (HCI)
@@ -56,7 +61,9 @@ Browser (static PWA, ES modules, no build)          FastAPI backend (Render)
   index.html, styles.css, js/*.js     ──HTTPS──▶      main.py          routes, auth, validation
   - Google Identity sign-in                          trip_service.py  stop pairing, trip matching
   - MapLibre + OpenFreeMap                           planner.py       leave-time engine (pure, tested)
-  - notifications via service worker                 transit_service  Transitland REST + TTL cache
+  - notifications via service worker                 routes_service  transfers, alternatives, coffee stops
+                                                     timetable.py    in-memory timetable + RAPTOR search
+                                                     transit_service  Transitland REST + TTL cache
                                                      weather_service  Open-Meteo (no key)
                                                      geo_service      Nominatim search (no key)
                                                      demo_transit     simulated provider for the demo
@@ -64,6 +71,9 @@ Browser (static PWA, ES modules, no build)          FastAPI backend (Render)
 ```
 
 - **Provider interface.** `TransitService` and `DemoTransit` expose the same two calls (`nearby_stops`, `departures`), so another city's feed can be added without touching the planner.
+- **Own route search, no routing API.** Transitland's routing API covers the US only, so transfers are found with RAPTOR (Delling, Pajor and Werneck, 2012) over TransLink's GTFS timetable. The search runs *backwards* from class time to get the latest departure. A 180 MB timetable compiles to a 1.6 MB file (shared stop patterns and time profiles); one search takes about 20 ms in development. Tests check it against brute force on random networks.
+- **Live where it counts.** Timetable trips are shifted by the live delay of their first bus. If that breaks a connection, the rest of the trip is planned again. Later legs use the timetable.
+- **Weekly data, no server work.** GitHub Actions compiles the timetable and the coffee shop list (Overture Maps) and publishes one file; the server only downloads it.
 - **Caching for scale.** Departures are cached for 30 s and stops for 6 h per key, with one in-flight request per key. Many students share a few stops, so upstream calls grow with stops, not users. The cache is in-process today; the interface is ready for Redis when running several instances.
 - **Stateless API.** Signed session tokens (JWT), no server sessions, so instances can scale horizontally.
 
@@ -78,6 +88,7 @@ Browser (static PWA, ES modules, no build)          FastAPI backend (Render)
 | GET | `/geocode?q=` | session | Address search |
 | GET | `/stops/nearby?lat=&lon=` | session | Stops within 800 m |
 | POST | `/plan` | session | The leave plan |
+| POST | `/routes` | session | Different ways to make the trip, with an optional coffee stop |
 | POST | `/chat` | session | Ask about the plan (rate limited) |
 | POST | `/sync-calendar` | session | Read the next 24 h from Google Calendar |
 | POST | `/plan/day` | session | Plan a chain of legs (class, library, home) |
@@ -85,7 +96,7 @@ Browser (static PWA, ES modules, no build)          FastAPI backend (Render)
 | GET | `/calendar/events` | session | Upcoming events from every subscribed feed |
 | POST | `/calendar/parse` | none | Read an uploaded .ics file (nothing stored) |
 | GET | `/features` | none | Which optional server features are configured |
-| GET/POST | `/demo/places`, `/demo/plan`, `/demo/plan/day`, `/demo/stops/nearby` | none | Demo with simulated buses |
+| GET/POST | `/demo/places`, `/demo/plan`, `/demo/routes`, `/demo/plan/day`, `/demo/stops/nearby` | none | Demo on the real timetable (simulated buses overnight) |
 
 ## Local development
 
@@ -129,6 +140,11 @@ The planner, trip matching, Transitland parsing, auth and every endpoint are cov
 
 - **Background push.** Web Push with VAPID keys plus an external scheduler (Render's free tier sleeps, so an in-process timer can't wake it). The server already exposes `/features` and a `/push/subscribe` placeholder that switches on when `VAPID_PUBLIC_KEY` is set.
 - **Commute buddies.** Opt-in: see when friends are on the same bus. Needs accounts to be durable first (Postgres).
-- **Transfers.** Plans with one change, using Transitland's routing API.
+- **Live data on every leg.** TransLink's own GTFS-realtime feed would add live delays to the second bus too.
+- **Opening hours** for coffee stops; today they are not checked.
 - **Learning.** Use past trips to learn each student's real walking speed and each route's reliability by time of day.
 - **Postgres** (Neon or Supabase) instead of SQLite for durable accounts.
+
+## Data credits
+
+Route and arrival data used in this product or service is provided by permission of TransLink. TransLink assumes no responsibility for the accuracy or currency of the Data used in this product or service. Coffee shops from [Overture Maps Foundation](https://overturemaps.org). Live departures from [Transitland](https://www.transit.land).

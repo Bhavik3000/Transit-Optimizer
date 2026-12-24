@@ -15,6 +15,7 @@ from fastapi import HTTPException
 
 import config
 import planner
+import routes_service
 from planner import Departure, haversine_m
 from weather_service import get_weather
 
@@ -24,6 +25,9 @@ MAX_HORIZON_S = 8 * 3600
 FAR_AHEAD_S = 3 * 3600  # beyond this, plan from the schedule around the target time
 DAY_PLAN_LIMIT_S = 36 * 3600
 WALK_ONLY_M = 1200  # closer than this, walking beats waiting for a bus
+
+
+NO_DIRECT_BUS = "No single bus connects these two places, and no trip with transfers was found."
 
 
 def _common_routes(a: dict, b: dict) -> set[str]:
@@ -68,8 +72,7 @@ async def suggest_stops(provider, origin: dict, dest: dict, pace: str = "normal"
         if _common_routes(o, d) and o["id"] != d["id"]
     ]
     if not pairs:
-        raise HTTPException(404, "No single bus connects stops near these two places yet. "
-                                 "Transfers are on the roadmap.")
+        raise HTTPException(404, NO_DIRECT_BUS)
     pairs.sort(key=lambda p: p[0]["distance_m"] + p[1]["distance_m"])
 
     # Stops on either side of a street serve opposite directions, and a big
@@ -156,8 +159,30 @@ async def build_plan(
     verified = None
     candidates: list[dict] = []
     choices: list[dict] = []
+    pinned = board_stop is not None
+
+    async def with_transfers() -> dict | None:
+        weather = await get_weather(origin["lat"], origin["lon"])
+        found = await routes_service.transfer_plan(provider, routes_service.Request(
+            origin, dest, arrive_by, depart_after, buffer_min, pace, now, robust), weather)
+        return found and _describe(
+            provider, origin, dest, now, zone, weather, found["options"], found, arrive_by, target_label,
+            buffer_min, depart_after, robust, start_at is not None)
+
+    if board_stop and alight_stop and not _common_routes(board_stop, alight_stop):
+        # Both ends are pinned to stops that no single line shares.
+        if (board_stop.get("routes") and alight_stop.get("routes")) and (plan := await with_transfers()):
+            return plan
     if not board_stop or not alight_stop:
-        pick = await suggest_stops(provider, origin, dest, pace, board_stop, alight_stop, start_at)
+        try:
+            pick = await suggest_stops(provider, origin, dest, pace, board_stop, alight_stop, start_at)
+        except HTTPException:
+            if plan := await with_transfers():
+                return plan
+            raise
+        # The timetable knows directions for sure, so it also settles a stop we could not confirm.
+        if not pick["verified"] and not pinned and (plan := await with_transfers()):
+            return plan
         board_stop, alight_stop = pick["board"], pick["alight"]
         verified = pick["verified"]
         candidates = pick["candidates"]
@@ -197,7 +222,26 @@ async def build_plan(
     ahead = [o for o in options if o.status != planner.Status.MISSED]
     i = ahead.index(rec) if rec in ahead else 0
     start = max(0, min(i - 3, len(ahead) - 6))
-    options = missed + ahead[start:start + 6]
+    return _describe(
+        provider, origin, dest, now, zone, weather, missed + ahead[start:start + 6], picks, arrive_by, target_label,
+        buffer_min, depart_after, robust, start_at is not None,
+        board_stop=board_stop, alight_stop=alight_stop,
+        verified=verified if verified is not None else bool(matched), candidates=candidates, choices=choices,
+        walk_to=walk_to, walk_from=walk_from)
+
+
+def _describe(provider, origin, dest, now, zone, weather, options, picks, arrive_by, target_label, buffer_min,
+              depart_after, robust, ahead, *, board_stop=None, alight_stop=None, verified=True, candidates=(),
+              choices=(), walk_to=None, walk_from=None) -> dict:
+    """The plan as the API returns it. For a trip found in the timetable, the stops are read from its steps."""
+    rec = picks["recommended"]
+    if board_stop is None:
+        rides = [leg for leg in rec.legs if leg.kind == "ride"]
+        first, last = (rides[0].from_place, rides[-1].to_place) if rides else (rec.legs[0].from_place, rec.legs[-1].to_place)
+        board_stop = {"id": f"tt-{first['name']}", **first, "routes": [rec.route]}
+        alight_stop = {"id": f"tt-{last['name']}", **last, "routes": [rides[-1].route] if rides else []}
+        walk_to = rec.legs[0].minutes if rec.legs[0].kind == "walk" else 0.0
+        walk_from = rec.legs[-1].minutes if rides and rec.legs[-1].kind == "walk" else 0.0
 
     today = now.astimezone(zone).date()
     named_days: set = set()
@@ -219,10 +263,11 @@ async def build_plan(
         "destination": dest,
         "board_stop": board_stop,
         "alight_stop": alight_stop,
-        "stops_verified": verified if verified is not None else bool(matched),
-        "stop_candidates": candidates,
+        "stops_verified": verified,
+        "transfers": rec.transfers if rec else 0,
+        "stop_candidates": list(candidates),
         # Non-empty only when the direction couldn't be confirmed: the app asks before planning on it.
-        "stop_choices": choices,
+        "stop_choices": list(choices),
         "walk_to_stop_min": round(walk_to, 1),
         "walk_from_stop_min": round(walk_from, 1),
         "buffer_min": buffer_min,
@@ -238,9 +283,9 @@ async def build_plan(
         "summary": planner.summarize(rec, picks["if_missed"], arrive_by, target_label, fmt),
         "tips": [tip for tip in (["Exam mode: this bus has an on-time bus right behind it, so one miss won't make you late."]
                  if robust and rec and rec.status == planner.Status.COMFORTABLE else []) + planner.nudges(weather, rec, walk_to)
-                 if not (start_at and tip.startswith("No live tracking"))],
+                 if not (ahead and tip.startswith("No live tracking"))],
         "realtime": any(o.realtime for o in options),
-        "ahead": start_at is not None,
+        "ahead": ahead,
     }
 
 

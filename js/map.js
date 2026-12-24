@@ -3,6 +3,8 @@
 // If the library or tiles can't load, a schematic SVG takes its place so the
 // card is never blank.
 
+import { steps } from "./itinerary.js";
+
 const MAPLIBRE_JS = "https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js";
 const MAPLIBRE_CSS = "https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css";
 const dark = matchMedia("(prefers-color-scheme: dark)").matches;
@@ -30,11 +32,21 @@ function loadLibrary() {
   return loading;
 }
 
-function points(plan) {
+/** Places in order, each with how you travel on from it. */
+function points(plan, option) {
+  if (option) {
+    const s = steps(option, plan).filter((x) => x.kind === "walk" || x.kind === "ride");
+    const places = [...s.map((x) => ({ ...x.from, next: x.kind })), { ...s.at(-1).to }];
+    const shops = option.legs.filter((l) => l.kind === "errand").map((l) => l.from_place.name);
+    return places.map((q, i) => ({
+      kind: i === 0 ? "origin" : i === places.length - 1 ? "dest" : shops.includes(q.name) ? "shop" : "stop",
+      label: q.name, lat: q.lat, lon: q.lon, next: q.next,
+    }));
+  }
   return [
-    { kind: "origin", label: plan.origin.label || "Start", lat: plan.origin.lat, lon: plan.origin.lon },
-    { kind: "stop", label: plan.board_stop.name, lat: plan.board_stop.lat, lon: plan.board_stop.lon },
-    { kind: "stop", label: plan.alight_stop.name, lat: plan.alight_stop.lat, lon: plan.alight_stop.lon },
+    { kind: "origin", label: plan.origin.label || "Start", lat: plan.origin.lat, lon: plan.origin.lon, next: "walk" },
+    { kind: "stop", label: plan.board_stop.name, lat: plan.board_stop.lat, lon: plan.board_stop.lon, next: "ride" },
+    { kind: "stop", label: plan.alight_stop.name, lat: plan.alight_stop.lat, lon: plan.alight_stop.lon, next: "walk" },
     { kind: "dest", label: plan.destination.label || "Destination", lat: plan.destination.lat, lon: plan.destination.lon },
   ];
 }
@@ -43,11 +55,8 @@ function lines(p) {
   const ll = (x) => [x.lon, x.lat];
   return {
     type: "FeatureCollection",
-    features: [
-      { type: "Feature", properties: { kind: "walk" }, geometry: { type: "LineString", coordinates: [ll(p[0]), ll(p[1])] } },
-      { type: "Feature", properties: { kind: "ride" }, geometry: { type: "LineString", coordinates: [ll(p[1]), ll(p[2])] } },
-      { type: "Feature", properties: { kind: "walk" }, geometry: { type: "LineString", coordinates: [ll(p[2]), ll(p[3])] } },
-    ],
+    features: p.slice(0, -1).map((q, i) => (
+      { type: "Feature", properties: { kind: q.next }, geometry: { type: "LineString", coordinates: [ll(q), ll(p[i + 1])] } })),
   };
 }
 
@@ -61,16 +70,16 @@ function schematic(container, p) {
   const X = (q) => pad + (q.lon * k - minX) * s + ((W - 2 * pad) - (maxX - minX) * s) / 2;
   const Y = (q) => H - pad - (q.lat - minY) * s - ((H - 2 * pad) - (maxY - minY) * s) / 2;
   const seg = (a, b, cls) => `<line x1="${X(a)}" y1="${Y(a)}" x2="${X(b)}" y2="${Y(b)}" class="${cls}"/>`;
-  const colors = { origin: "var(--ok)", stop: "var(--ride)", dest: "var(--late)" };
+  const colors = { origin: "var(--ok)", stop: "var(--ride)", dest: "var(--late)", shop: "var(--tight)" };
   container.innerHTML = `<svg class="schematic" viewBox="0 0 ${W} ${H}" aria-hidden="true">
     <style>.w{stroke:var(--walk);stroke-width:3;stroke-dasharray:2 7;stroke-linecap:round}.r{stroke:var(--ride);stroke-width:6;stroke-linecap:round}</style>
-    ${seg(p[0], p[1], "w")}${seg(p[1], p[2], "r")}${seg(p[2], p[3], "w")}
+    ${p.slice(0, -1).map((q, i) => seg(q, p[i + 1], q.next === "ride" ? "r" : "w")).join("")}
     ${p.map((q) => `<circle cx="${X(q)}" cy="${Y(q)}" r="7" fill="${colors[q.kind]}" stroke="var(--surface)" stroke-width="3"/>`).join("")}
   </svg>`;
 }
 
-export async function renderMap(container, plan) {
-  const p = points(plan);
+export async function renderMap(container, plan, option = null) {
+  const p = points(plan, option);
   let lib;
   try {
     lib = await loadLibrary();

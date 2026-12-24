@@ -9,6 +9,9 @@ os.environ.setdefault("GEMINIAI_API_KEY", "test-gemini-key")
 os.environ.setdefault("TRANSITLAND_API_KEY", "test-transitland-key")
 os.environ.setdefault("SESSION_SECRET", "test-session-secret-that-is-long-enough-for-hs256")
 os.environ["DATABASE_URL"] = "sqlite:///" + str(Path(__file__).parent / "test.db")
+# Tests bring their own small timetable; never download the real one.
+os.environ["TIMETABLE_URL"] = ""
+os.environ["TIMETABLE_PATH"] = str(Path(__file__).parent / "missing.npz")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

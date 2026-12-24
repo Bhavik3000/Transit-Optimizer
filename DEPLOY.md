@@ -47,7 +47,14 @@ Environment variables:
 
 Nothing to build. Framework preset **Other**, root directory `/`, no build command. `vercel.json` adds security headers; `.vercelignore` keeps the Python code out of the static site. If the API URL ever changes, edit the one `<meta name="api-base">` line in `index.html`.
 
-## 6. Check it
+## 6. Timetable (automatic)
+
+Transfers, the route comparison and coffee stops use a small file compiled from TransLink's timetable. The **timetable** workflow in GitHub Actions builds it on Mondays and Fridays, and whenever the builder changes on `main`, and publishes it on the `timetable` release. The server downloads it by itself; there is nothing to set on Render.
+
+- To build it now: **Actions → timetable → Run workflow**.
+- Each file covers five weeks. GitHub pauses scheduled workflows after 60 days without a commit; if that happens, re-enable it on the same page. Until then the app falls back to direct buses.
+
+## 7. Check it
 
 ```bash
 pip install httpx

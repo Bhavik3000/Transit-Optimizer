@@ -7,4 +7,5 @@ render.yaml
 .python-version
 .github/
 docs/
+data/
 *.db

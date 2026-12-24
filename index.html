@@ -48,7 +48,7 @@
   </header>
 
   <div class="demo-banner" id="demo-banner" hidden role="status">
-    <strong>Demo</strong> Buses and classes are simulated, the planner is real.
+    <strong>Demo</strong> Real planner and TransLink timetable, with sample classes. Overnight, buses are simulated.
     <button class="link-btn" id="demo-exit">Sign in for live TransLink data</button>
   </div>
 
@@ -158,6 +158,28 @@
           </article>
 
           <ul class="tips" id="tips" aria-label="Heads-up"></ul>
+
+          <article class="card" id="ways-card" aria-labelledby="ways-title" hidden>
+            <header class="card-head">
+              <h3 id="ways-title">Ways to get there</h3>
+              <span class="muted small" id="ways-meta" aria-live="polite"></span>
+            </header>
+            <ul class="options" id="ways" role="list"></ul>
+            <div class="coffee-head">
+              <h4 id="coffee-title">Coffee first?</h4>
+              <div class="coffee-chips" id="coffee-chips" role="group" aria-labelledby="coffee-title">
+                <button type="button" class="chip-btn" data-coffee="" aria-pressed="true">No stop</button>
+                <button type="button" class="chip-btn" data-coffee="starbucks" aria-pressed="false">Starbucks</button>
+                <button type="button" class="chip-btn" data-coffee="tim hortons" aria-pressed="false">Tim Hortons</button>
+                <button type="button" class="chip-btn" data-coffee="coffee" aria-pressed="false">Any coffee</button>
+              </div>
+              <label class="coffee-stay" id="coffee-stay-row" hidden>Time there
+                <select id="coffee-stay"><option value="5">5 min</option><option value="10" selected>10 min</option><option value="15">15 min</option><option value="25">25 min</option></select>
+              </label>
+            </div>
+            <ul class="options" id="coffee" role="list" aria-label="Coffee stops" hidden></ul>
+            <p class="muted small" id="coffee-note" hidden>Opening hours aren't checked. Shops from Overture Maps.</p>
+          </article>
 
           <article class="card" aria-labelledby="options-title">
             <header class="card-head">

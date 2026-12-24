@@ -1,0 +1,3 @@
+# Only for scripts/build_timetable.py (runs in GitHub Actions, not on the server).
+numpy==2.5.5
+pyarrow==27.0.0
