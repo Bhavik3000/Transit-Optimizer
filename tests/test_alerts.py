@@ -349,3 +349,73 @@ def test_push_endpoint_must_be_a_real_push_service(client, signed_in, monkeypatc
 def test_alert_endpoints_need_sign_in(client):
     for method, path in (("get", "/alerts"), ("get", "/classes"), ("post", "/push/subscribe"), ("post", "/push/test")):
         assert getattr(client, method)(path, **({"json": subscription()} if method == "post" else {})).status_code == 401
+
+
+# ---------- "Remind me" ----------
+
+def remind(world, trip="t0900", stop="home", leave=(8, 55), depart=(9, 0), minutes=5):
+    world.db.query(models.WeeklyClass).delete()
+    world.db.add(models.Reminder(
+        user_id=world.user_id, endpoint="https://fcm.googleapis.com/fcm/send/phone", p256dh="p", auth="a",
+        trip_id=trip, stop_id=stop, route="49", board_name="Home Stop", leave_at=at(*leave), depart_at=at(*depart),
+        remind_min=minutes, next_check_at=at(8)))
+    world.db.commit()
+    world.engine.poke()
+
+
+def test_reminder_is_sent_once_then_forgotten(world):
+    remind(world)
+    world.run(at(8), at(10))
+    assert world.kinds() == [("08:50", "heads_up"), ("08:54", "go")]
+    assert world.sent[0][3] == "Catch the 49 at 9:00 AM from Home Stop."
+    assert world.db.query(models.Reminder).count() == 0
+
+
+def test_reminder_follows_a_late_bus(world):
+    remind(world)
+
+    def delay(now):
+        if now >= at(8, 51):
+            world.transit.delays["t0900"] = 6
+    world.run(at(8), at(10), before_tick=delay)
+    assert [k for _, k in world.kinds()] == ["heads_up", "change", "go"]
+    assert "running late: leave at 9:01 AM" in world.sent[1][2]
+    assert world.kinds()[2][0] == "09:00"
+
+
+def test_reminder_survives_an_outage_and_timetable_trips(world):
+    world.transit.down = True
+    remind(world, minutes=0)
+    world.run(at(8), at(10))
+    assert world.kinds() == [("08:54", "go")]
+    world.sent.clear()
+    remind(world, trip="tt-49-x", stop=None)
+    world.run(at(8), at(10))
+    assert [k for _, k in world.kinds()] == ["heads_up", "go"]
+
+
+def test_reminder_and_leave_alert_for_the_same_bus_buzz_once(world):
+    remind(world, leave=(8, 59))
+    world.db.add(models.WeeklyClass(user_id=world.user_id, title="CPSC 310", days=[0], start="09:30", end="10:30"))
+    world.db.commit()
+    world.run(at(5), at(12))
+    assert [k for _, k in world.kinds()] == ["heads_up", "go"]
+
+
+def test_reminder_api(client, signed_in, monkeypatch):
+    soon = datetime.now(timezone.utc) + timedelta(minutes=20)
+    body = {"subscription": subscription(), "trip_id": "t1", "stop_id": "s1", "route": "49", "board_name": "Stop",
+            "leave_at": soon.isoformat(), "depart_at": (soon + timedelta(minutes=5)).isoformat()}
+    assert client.post("/reminders", headers=signed_in, json=body).status_code == 501
+    monkeypatch.setattr(main, "push", PushService(make_key()[1], "https://x"))
+    assert client.post("/reminders", json=body).status_code == 401
+    assert client.post("/reminders", headers=signed_in, json=body).status_code == 200
+    assert client.post("/reminders", headers=signed_in, json={**body, "trip_id": "t2"}).status_code == 200
+    with database.SessionLocal() as db:
+        assert [r.trip_id for r in db.query(models.Reminder)] == ["t2"]
+        assert db.query(models.PushSubscription).count() == 0  # a reminder doesn't turn on daily alerts
+    old = {**body, "leave_at": (soon - timedelta(hours=2)).isoformat()}
+    assert client.post("/reminders", headers=signed_in, json=old).status_code == 422
+    client.post("/reminders/cancel", headers=signed_in, json={"endpoint": ENDPOINT})
+    with database.SessionLocal() as db:
+        assert db.query(models.Reminder).count() == 0

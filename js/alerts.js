@@ -55,8 +55,11 @@ async function syncDevice() {
   if (subscribed) await subscribe();
 }
 
-async function subscribe() {
-  const reg = await navigator.serviceWorker.ready;
+/** This browser's push subscription, made if needed. Asks nobody: permission must already be granted. */
+async function browserSubscription() {
+  // "ready" waits forever if the service worker failed to install.
+  const reg = await Promise.race([navigator.serviceWorker.ready,
+    new Promise((_, no) => setTimeout(() => no(new Error("Notifications aren't ready on this device. Reload and try again.")), 10000))]);
   const key = keyBytes(server.vapid_public_key);
   let sub = await reg.pushManager.getSubscription();
   const old = sub?.options?.applicationServerKey && new Uint8Array(sub.options.applicationServerKey);
@@ -66,7 +69,31 @@ async function subscribe() {
   }
   sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
   const { endpoint, keys } = sub.toJSON();
-  await api.pushSubscribe({ endpoint, keys });
+  return { endpoint, keys };
+}
+
+async function subscribe() {
+  await api.pushSubscribe(await browserSubscription());
+}
+
+/** For "Remind me": the subscription the server should push to, or why it can't. */
+export async function pushTarget() {
+  if (session.demo) return { reason: "demo" };
+  if (isIos() && !installed()) return { reason: "ios" };
+  if (!supported()) return { reason: "unsupported" };
+  if (Notification.permission !== "granted") return { reason: "blocked" };
+  try {
+    server = server?.push ? server : await api.features();
+    if (!server.push) return { reason: "server" };
+    return { subscription: await browserSubscription() };
+  } catch {
+    return { reason: "server" };
+  }
+}
+
+export async function cancelServerReminder() {
+  const sub = await currentSubscription();
+  if (sub) await api.cancelReminder(sub.endpoint);
 }
 
 async function turnOn() {
@@ -101,9 +128,8 @@ async function turnOff() {
   toast("Leave alerts are off on this device.");
 }
 
-/** Signing out stops alerts here, so a shared computer doesn't keep announcing your classes. */
+/** Signing out stops alerts and reminders here, so a shared computer doesn't keep announcing your classes. */
 export async function forgetDevice() {
-  if (!localStorage.getItem(OWNER)) return;
   localStorage.removeItem(OWNER);
   subscribed = false;
   status = null;

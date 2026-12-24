@@ -17,6 +17,7 @@ from sqlalchemy import select
 import alerts
 import database
 import models
+import reminders
 from push_service import push
 
 logger = logging.getLogger(__name__)
@@ -71,7 +72,8 @@ class ProactiveEngine:
                 upcoming = (db.query(models.LeaveAlert.next_check_at)
                             .filter(models.LeaveAlert.next_check_at.isnot(None), self._has_device())
                             .order_by(models.LeaveAlert.next_check_at).first())
-                self._wake_at = min(self._sync_at, upcoming[0]) if upcoming else self._sync_at
+                reminder = db.query(models.Reminder.next_check_at).order_by(models.Reminder.next_check_at).first()
+                self._wake_at = min([self._sync_at, *(row[0] for row in (upcoming, reminder) if row)])
             except Exception:
                 logger.exception("Leave alert tick failed; trying again on the next one")
                 self._poked = True
@@ -85,6 +87,17 @@ class ProactiveEngine:
             select(models.PushSubscription.user_id))
 
     async def _run_due(self, db, now: datetime) -> None:
+        for (reminder_id,) in db.query(models.Reminder.id).filter(models.Reminder.next_check_at <= now).all():
+            try:
+                reminder = db.get(models.Reminder, reminder_id)
+                if reminder is not None:
+                    await reminders.check(db, reminder, now)
+            except Exception:
+                logger.exception("Reminder %s failed", reminder_id)
+                db.rollback()
+                db.query(models.Reminder).filter_by(id=reminder_id).update(
+                    {"next_check_at": now + timedelta(minutes=1)})
+                db.commit()
         due = [row.id for row in db.query(models.LeaveAlert.id).filter(
             models.LeaveAlert.next_check_at <= now, self._has_device())]
         for alert_id in due:

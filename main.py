@@ -24,7 +24,7 @@ from demo_transit import DEMO_PLACES, DemoTransit
 from geo_service import GeoService
 from proactive_engine import engine
 from transit_service import TransitService
-from trip_service import build_plan, plan_day
+from trip_service import TIMETABLE_STOP, build_plan, plan_day
 from schedule_transit import ScheduleTransit
 import alerts
 import calendar_feeds
@@ -166,6 +166,16 @@ class PushSubscriptionIn(BaseModel):
 
 class PushEndpoint(BaseModel):
     endpoint: str = Field(max_length=1000)
+
+
+class ReminderIn(BaseModel):
+    subscription: PushSubscriptionIn
+    trip_id: str = Field(max_length=200)
+    stop_id: str | None = Field(default=None, max_length=120)
+    route: str = Field(max_length=60)
+    board_name: str = Field(max_length=200)
+    leave_at: datetime
+    depart_at: datetime
 
 
 class PreferencesIn(BaseModel):
@@ -335,6 +345,7 @@ def features():
     """Lets the frontend show or hide features that need server keys."""
     uptime = datetime.now(timezone.utc) - engine.started_at
     return {"push": push.enabled, "vapid_public_key": push.public_key or None, "buddies": False,
+            "assistant": AIService.last_status,  # "ok", or why the last question failed
             # Hours without a restart mean the keep-awake ping works and alerts can fire.
             "awake_min": int(uptime.total_seconds() // 60)}
 
@@ -567,6 +578,37 @@ def push_unsubscribe(body: PushEndpoint, user: models.User = Depends(get_current
     return {"subscribed": False}
 
 
+@app.post("/reminders")
+def set_reminder(body: ReminderIn, user: models.User = Depends(get_current_user),
+                 db: Session = Depends(database.get_db)):
+    """Remind this device about one bus. A new reminder replaces the device's last one."""
+    if not push.enabled:
+        raise HTTPException(501, "Background reminders are not set up on this server yet.")
+    sub = body.subscription
+    if not push_service.is_valid_subscription(sub.endpoint, sub.keys.p256dh, sub.keys.auth):
+        raise HTTPException(422, "That doesn't look like a browser push subscription.")
+    now, leave_at, depart_at = datetime.now(timezone.utc), _aware(body.leave_at), _aware(body.depart_at)
+    if not now - timedelta(minutes=1) <= leave_at <= now + timedelta(hours=48) or depart_at < leave_at:
+        raise HTTPException(422, "That bus is no longer one you can be reminded about.")
+    db.query(models.Reminder).filter_by(endpoint=sub.endpoint).delete()
+    live = body.stop_id and not body.stop_id.startswith(TIMETABLE_STOP) and not body.trip_id.startswith("tt-")
+    db.add(models.Reminder(
+        user_id=user.id, endpoint=sub.endpoint, p256dh=sub.keys.p256dh, auth=sub.keys.auth,
+        trip_id=body.trip_id, stop_id=body.stop_id if live else None, route=body.route, board_name=body.board_name,
+        leave_at=leave_at, depart_at=depart_at, remind_min=_prefs(db, user).remind_before_min, next_check_at=now))
+    db.commit()
+    engine.poke()
+    return {"reminding": True}
+
+
+@app.post("/reminders/cancel")
+def cancel_reminder(body: PushEndpoint, user: models.User = Depends(get_current_user),
+                    db: Session = Depends(database.get_db)):
+    db.query(models.Reminder).filter_by(endpoint=body.endpoint, user_id=user.id).delete()
+    db.commit()
+    return {"reminding": False}
+
+
 @app.post("/push/test")
 async def push_test(user: models.User = Depends(get_current_user), db: Session = Depends(database.get_db)):
     push_test_limiter.check(user.email)
@@ -590,7 +632,9 @@ async def chat_with_assistant(
     db: Session = Depends(database.get_db),
 ):
     chat_limiter.check(user.email)
-    reply = AIService.explain(request.plan, request.question, request.events, _now_local())
+    # The Gemini call blocks, so it runs in a thread: other students' requests and alerts keep moving.
+    answer = await asyncio.to_thread(
+        AIService.explain, request.plan, request.question, request.events, _now_local())
 
     rec = (request.plan or {}).get("recommended") or {}
     db.add(models.CommuteLog(
@@ -599,10 +643,11 @@ async def chat_with_assistant(
         direction=((request.plan or {}).get("destination") or {}).get("label") or request.direction,
         weather_temp=str(((request.plan or {}).get("weather") or {}).get("temp_c") or request.weather),
         user_question=request.question,
-        ai_recommendation=reply,
+        ai_recommendation=answer.text or f"({answer.problem})",
     ))
     db.commit()
-    return {"reply": reply, "grounded_on": rec.get("trip_id")}
+    # reply is null when Gemini failed: the app then answers from the plan itself.
+    return {"reply": answer.text, "problem": answer.problem, "grounded_on": rec.get("trip_id")}
 
 
 @app.post("/update-settings")

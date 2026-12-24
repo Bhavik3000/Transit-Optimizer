@@ -5,8 +5,10 @@
 // time: if the bus is running late, the reminder moves with it, and the
 // student is told. This is what a static alarm can't do.
 //
-// Limitation, stated in the UI: this runs while the app is open (a tab or the
-// installed PWA). For alerts with the app closed, see alerts.js.
+// Phones pause pages once the screen locks, so when this device can receive
+// push the server does the reminding (reminders.py) and this file only shows
+// its state. Otherwise the reminder works while the app is open, and app.js
+// tells the student so.
 
 import { fmtTime, minutesUntil, toast } from "./format.js";
 
@@ -50,9 +52,22 @@ async function show(title, body) {
   return true;
 }
 
-export async function arm(option, remindBefore) {
-  if (permission() === "default") await Notification.requestPermission();
+/**
+ * Ask to show notifications. Chrome on Android can hide the question behind a
+ * small icon and leave the promise waiting forever, so stop waiting after a
+ * while instead of leaving the tap unanswered.
+ */
+export async function askPermission(waitMs = 15000) {
+  if (permission() === "default") {
+    await Promise.race([Notification.requestPermission(), new Promise((r) => setTimeout(r, waitMs))]);
+  }
+  return permission();
+}
+
+/** onServer: the server sends the notifications, so this page must not repeat them. */
+export function arm(option, remindBefore, onServer) {
   const r = {
+    on_server: onServer,
     trip_id: option.trip_id,
     route: option.route,
     leave_at: option.leave_at,
@@ -62,7 +77,6 @@ export async function arm(option, remindBefore) {
     sent_go: false,
   };
   save(r);
-  return { reminder: r, permission: permission() };
 }
 
 export function disarm() {
@@ -79,7 +93,7 @@ export function track(plan) {
     return load();
   }
   const moved = (new Date(same.leave_at) - new Date(r.leave_at)) / 60000;
-  if (Math.abs(moved) >= 2) {
+  if (Math.abs(moved) >= 2 && !r.on_server) {
     show(
       moved > 0 ? `Your ${r.route} is running late` : `Your ${r.route} is early`,
       `Leave at ${fmtTime(same.leave_at)} instead of ${fmtTime(r.leave_at)}.`,
@@ -97,6 +111,10 @@ export function tick() {
   const r = load();
   if (!r) return null;
   const left = minutesUntil(r.leave_at);
+  if (r.on_server) {
+    if (left < -5) save(null); // it's over
+    return r;
+  }
   if (!r.sent_heads_up && r.remind_before > 0 && left <= r.remind_before && left > 0.5) {
     show(`Leave in ${Math.round(left)} min`, `Catch the ${r.route} at ${fmtTime(r.depart_at)}. Time to get ready.`);
     r.sent_heads_up = true;

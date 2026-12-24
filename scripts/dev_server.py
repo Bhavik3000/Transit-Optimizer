@@ -34,6 +34,7 @@ import uvicorn  # noqa: E402
 
 import alerts  # noqa: E402
 import auth  # noqa: E402
+from ai_service import Answer  # noqa: E402
 import main  # noqa: E402
 from demo_transit import DemoTransit  # noqa: E402
 
@@ -46,7 +47,7 @@ def fake_google(token, request, audience):
 
 def fake_ai(plan, question, events, now_local):
     rec = (plan or {}).get("recommended")
-    return (f"(dev) {plan['summary']}" if plan and rec else "(dev) No plan to explain yet.")
+    return Answer(f"(dev) {plan['summary']}" if plan and rec else "(dev) No plan to explain yet.")
 
 
 auth.google_id_token.verify_oauth2_token = fake_google

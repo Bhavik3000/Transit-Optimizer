@@ -2,6 +2,7 @@ import pytest
 from fastapi import HTTPException
 
 import auth
+from ai_service import Answer
 import main
 
 GOOD_CLAIMS = {"email": "student@example.com", "email_verified": True, "name": "Student"}
@@ -84,7 +85,7 @@ def test_tampered_session_token_is_rejected(client, google_accepts):
 
 
 def test_chat_uses_the_session_user(client, google_accepts, monkeypatch):
-    monkeypatch.setattr(main.AIService, "explain", lambda *a, **kw: "Leave at 8:10")
+    monkeypatch.setattr(main.AIService, "explain", lambda *a, **kw: Answer("Leave at 8:10"))
     token = login(client)
 
     res = client.post(

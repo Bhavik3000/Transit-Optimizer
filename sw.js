@@ -1,6 +1,6 @@
 // Service worker: offline app shell, leave alerts from the server, and notification clicks.
 // API calls are never cached: stale bus times are worse than none.
-const CACHE = "to-shell-v6";
+const CACHE = "to-shell-v7";
 const SHELL = ["./", "./index.html", "./styles.css", "./icon.svg", "./manifest.json",
   "./js/app.js", "./js/api.js", "./js/format.js", "./js/map.js", "./js/notify.js", "./js/alerts.js", "./js/answers.js",
   "./js/fx.js", "./js/trip.js", "./js/itinerary.js", "./js/routes.js",

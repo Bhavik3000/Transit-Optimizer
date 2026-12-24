@@ -222,23 +222,23 @@ def _follow(alert: models.LeaveAlert, plan: dict) -> dict:
 
 # ---------- Wording ----------
 
-def _clock(dt: datetime) -> str:
+def clock(dt: datetime) -> str:
     return dt.astimezone(ZoneInfo(config.LOCAL_TZ)).strftime("%-I:%M %p")
 
 
 def _details(alert: models.LeaveAlert) -> str:
-    text = f"Catch the {alert.route} at {_clock(alert.depart_at)} from {alert.board_name}. "
+    text = f"Catch the {alert.route} at {clock(alert.depart_at)} from {alert.board_name}. "
     late = (alert.arrive_at - alert.event_start).total_seconds() / 60
     if late > 0:
-        text += f"It gets you there about {_clock(alert.arrive_at)}, {math.ceil(late)} min late: the earliest you can still make."
+        text += f"It gets you there about {clock(alert.arrive_at)}, {math.ceil(late)} min late: the earliest you can still make."
     else:
-        text += f"You'll arrive about {_clock(alert.arrive_at)}."
+        text += f"You'll arrive about {clock(alert.arrive_at)}."
     if alert.stale:
         text += " Live times are unavailable, so this is from my last check."
     return text
 
 
-def _message(kind: str, title: str, body: str) -> dict:
+def message(kind: str, title: str, body: str) -> dict:
     # The same tag means a newer alert replaces the older one instead of stacking up.
     return {"kind": kind, "title": title, "body": body, "tag": "leave", "url": "./"}
 
@@ -278,6 +278,9 @@ async def _send_once(db: Session, alert: models.LeaveAlert, column: str, before:
     db.commit()
     if not claimed:
         return False
+    if column != "problem_sent_at" and db.query(models.Reminder.id).filter_by(
+            user_id=alert.user_id, trip_id=alert.trip_id).first():
+        return True  # they pressed "Remind me" for this same bus: one buzz is enough
     reached, retry = await deliver(db, alert.user_id, message, ttl)
     if not reached and retry:
         setattr(alert, column, before)
@@ -345,7 +348,7 @@ async def _notify(db, alert, now, remind, before: Before) -> None:
     if left <= GO_WINDOW_MIN:
         change = "Change of plan, leave now" if switched else "Time to go"
         await _send_once(db, alert, "go_sent_at", None, now,
-                         _message("go", f"{change} for {title}", _details(alert)), ttl)
+                         message("go", f"{change} for {title}", _details(alert)), ttl)
         if alert.go_sent_at is not None:  # sent by us or by an overlapping instance
             alert.next_check_at = None
             db.commit()
@@ -353,14 +356,14 @@ async def _notify(db, alert, now, remind, before: Before) -> None:
     elif before.announced_at is None:
         if remind and left <= remind:
             await _send_once(db, alert, "heads_up_sent_at", None, now,
-                             _message("heads_up", f"Leave in {round(left)} min for {title}", _details(alert)), ttl)
+                             message("heads_up", f"Leave in {round(left)} min for {title}", _details(alert)), ttl)
     elif switched or abs(moved) >= MOVED_MIN:
         if switched:
-            text = f"Change of plan: leave at {_clock(alert.leave_at)}"
+            text = f"Change of plan: leave at {clock(alert.leave_at)}"
         else:
-            text = f"Your {alert.route} is running {'late' if moved > 0 else 'early'}: leave at {_clock(alert.leave_at)}"
+            text = f"Your {alert.route} is running {'late' if moved > 0 else 'early'}: leave at {clock(alert.leave_at)}"
         await _send_once(db, alert, "heads_up_sent_at", before.announced_at, now,
-                         _message("change", text, _details(alert)), ttl)
+                         message("change", text, _details(alert)), ttl)
     alert.next_check_at = max(now + timedelta(seconds=20),
                               next_check(now, alert.leave_at, remind, alert.heads_up_sent_at is not None))
     db.commit()
@@ -376,8 +379,8 @@ async def _handle_failure(db, alert, now, reason: str, remind: int, before: Befo
         return await _notify(db, alert, now, remind, before)
     left = alert.event_start - now
     if left <= PROBLEM_NOTICE and alert.problem_sent_at is None:
-        await _send_once(db, alert, "problem_sent_at", None, now, _message(
-            "problem", f"Check your trip to {alert.event_title} ({_clock(alert.event_start)})",
+        await _send_once(db, alert, "problem_sent_at", None, now, message(
+            "problem", f"Check your trip to {alert.event_title} ({clock(alert.event_start)})",
             f"{reason} Open the app to plan it."), int(left.total_seconds()))
     # A failed search reads every nearby stop, so don't repeat it often.
     alert.next_check_at = now + timedelta(minutes=5 if transient and alert.problem_sent_at is None else 15)

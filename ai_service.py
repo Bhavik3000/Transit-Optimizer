@@ -6,20 +6,32 @@ the numbers testable and the AI honest.
 """
 import json
 import logging
+from dataclasses import dataclass
 from functools import lru_cache
 
 from google import genai
+from google.genai import errors, types
 
 import config
 
 logger = logging.getLogger(__name__)
 
-UNAVAILABLE = "The assistant is temporarily unavailable. Your leave plan above is still accurate."
+# Tried in order. Google retired gemini-2.5-flash, so a retired or overloaded model
+# must not take the assistant down with it.
+MODELS = (config.GEMINI_MODEL, "gemini-3.5-flash-lite", "gemini-3.8-flash")
+TIMEOUT_MS = 20_000
+
+
+@dataclass(frozen=True)
+class Answer:
+    text: str | None
+    problem: str | None = None  # "key" | "limit" | "model" | "error"
 
 
 @lru_cache(maxsize=1)
 def _client() -> genai.Client:
-    return genai.Client(api_key=config.require("GEMINIAI_API_KEY"))
+    return genai.Client(api_key=config.require("GEMINIAI_API_KEY").strip().strip("\"'"),  # pasted quotes break the key
+                        http_options=types.HttpOptions(timeout=TIMEOUT_MS))
 
 
 def _compact_plan(plan: dict) -> dict:
@@ -75,13 +87,36 @@ STUDENT'S QUESTION
 """
 
 
+def _why(exc: Exception) -> str:
+    if isinstance(exc, errors.APIError):
+        if exc.code in (401, 403) or "API key" in (exc.message or ""):
+            return "key"
+        if exc.code == 429:
+            return "limit"
+        if exc.code == 404:
+            return "model"
+    return "error"
+
+
 class AIService:
-    @staticmethod
-    def explain(plan: dict | None, question: str, events: list, now_local: str) -> str:
+    last_status = "not asked yet"  # shown by /features, so a failure can be diagnosed without the logs
+
+    @classmethod
+    def explain(cls, plan: dict | None, question: str, events: list, now_local: str) -> Answer:
         prompt = build_prompt(plan, question, events, now_local)
-        try:
-            response = _client().models.generate_content(model="gemini-2.5-flash", contents=prompt)
-            return (response.text or "").strip() or UNAVAILABLE
-        except Exception:
-            logger.exception("Gemini request failed")
-            return UNAVAILABLE
+        problem = "error"
+        for model in dict.fromkeys(filter(None, MODELS)):
+            try:
+                response = _client().models.generate_content(model=model, contents=prompt)
+                if text := (response.text or "").strip():
+                    cls.last_status = "ok"
+                    return Answer(text)
+                logger.warning("Gemini model %s returned an empty answer", model)
+                problem = "error"
+            except Exception as exc:
+                problem = _why(exc)
+                logger.warning("Gemini request failed (%s, model %s): %s", problem, model, exc)
+                if problem == "key":
+                    break  # another model won't accept it either
+        cls.last_status = problem
+        return Answer(None, problem)
