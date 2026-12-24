@@ -47,7 +47,20 @@ Environment variables:
 
 Nothing to build. Framework preset **Other**, root directory `/`, no build command. `vercel.json` adds security headers; `.vercelignore` keeps the Python code out of the static site. If the API URL ever changes, edit the one `<meta name="api-base">` line in `index.html`.
 
-## 6. Check it
+## 6. Leave alerts (push notifications)
+
+Two steps. Without them the app works as before and the Leave alerts card stays hidden.
+
+1. **Key.** Run `python scripts/generate_vapid.py` and add the value to Render as `VAPID_PRIVATE_KEY`. Keep it secret and don't change it later: a new key means every device has to turn alerts on again. (Optional: `VAPID_SUBJECT`, a `https://` or `mailto:` contact for push services; it defaults to the site's address.)
+2. **Keep the server awake.** Alerts are sent by a timer inside the API, and Render's free tier sleeps after 15 minutes without a request. At [cron-job.org](https://cron-job.org) (free), create a job that opens `https://transit-optimizer-ai-backend.onrender.com/health` every 5 minutes. As a bonus, visitors no longer wait for a cold start.
+
+To check: open `/features` on the API after a few hours. `awake_min` counts minutes since the server started; if it keeps resetting to a small number, the ping isn't working. In the app, **Send a test** on the Leave alerts card should reach your phone.
+
+Free limits this fits in, checked December 2026: Render gives 750 hours a month per workspace, and one always-on service uses up to 744, so don't run a second free Render service alongside it. Neon gives 100 compute hours; the ping doesn't touch the database and the timer looks at it about every 30 minutes when nothing is due. Transitland's free plan is 5,000 requests a month; a normal morning uses roughly 10 to 25 per student.
+
+On iPhone and iPad (iOS 16.4 or later), push only works after **Share → Add to Home Screen**, opened from the new icon.
+
+## 7. Check it
 
 ```bash
 pip install httpx
@@ -58,5 +71,5 @@ All checks should pass. Then on your phone: open the site, sign in, set Home and
 
 ## Known limits of the free tiers
 
-- Render's free web service sleeps after ~15 minutes idle; the first request then takes 30 to 60 seconds. The app pings the server as soon as the page opens and shows a "waking up" message meanwhile. A paid instance (~$7/month) removes this.
-- Reminders fire while the app is open (tab or installed). Background push needs VAPID keys and a scheduler (see README roadmap).
+- Render's free web service sleeps after ~15 minutes idle; the first request then takes 30 to 60 seconds. The app pings the server as soon as the page opens and shows a "waking up" message meanwhile. The keep-awake ping in step 6 or a paid instance (~$7/month) removes this.
+- **Remind me** follows one bus while the app is open. **Leave alerts** (step 6) work with the app closed.

@@ -157,6 +157,15 @@
             <p class="stats" id="stats" hidden></p>
           </article>
 
+          <article class="card alerts-card" id="alerts-card" aria-labelledby="alerts-title" hidden>
+            <header class="card-head">
+              <h3 id="alerts-title">Leave alerts</h3>
+              <span class="pill" id="alerts-pill"></span>
+            </header>
+            <div class="alerts-body" id="alerts-body"></div>
+            <div class="alerts-actions" id="alerts-actions"></div>
+          </article>
+
           <ul class="tips" id="tips" aria-label="Heads-up"></ul>
 
           <article class="card" aria-labelledby="options-title">
@@ -309,6 +318,8 @@
         <details class="howto">
           <summary>Where do I find my link?</summary>
           <dl>
+            <dt>Google Calendar</dt>
+            <dd>On a computer: Settings → pick your calendar on the left → Integrate calendar → copy the <em>Secret address in iCal format</em>. Unlike the one-tap connection above, this also works for leave alerts.</dd>
             <dt>Apple Calendar (iPhone or Mac)</dt>
             <dd>On iCloud.com or the Mac Calendar app, open the share button next to the calendar, turn on <em>Public Calendar</em>, and copy the link.</dd>
             <dt>Outlook</dt>
@@ -328,6 +339,30 @@
 
       <ul class="feeds" id="cal-feeds" aria-label="Connected calendars"></ul>
     </form>
+  </dialog>
+
+  <!-- ============ Weekly classes ============ -->
+  <dialog id="classes-dialog" class="sheet" aria-labelledby="classes-title">
+    <div class="sheet-inner">
+      <header class="sheet-head">
+        <h2 id="classes-title">Your weekly classes</h2>
+        <form method="dialog"><button class="icon-btn" aria-label="Close">✕</button></form>
+      </header>
+      <ul class="feeds" id="classes-list" aria-label="Saved classes"></ul>
+      <form class="class-form" id="classes-form" novalidate>
+        <label class="field"><span>Class</span>
+          <input id="class-title" class="text-input" maxlength="80" placeholder="CPSC 310" autocomplete="off"></label>
+        <fieldset class="field"><legend>Days</legend><div class="seg-row day-row" id="class-days"></div></fieldset>
+        <div class="class-times">
+          <label class="field"><span>Starts</span><input type="time" id="class-start" class="time-input"></label>
+          <label class="field"><span>Ends</span><input type="time" id="class-end" class="time-input"></label>
+          <label class="field"><span>Last day <span class="muted">(optional)</span></span><input type="date" id="class-until" class="time-input"></label>
+        </div>
+        <p class="warn small" id="class-error" role="alert"></p>
+        <div class="sheet-foot"><button class="btn btn-primary" id="class-add">Add class</button></div>
+      </form>
+      <p class="small muted">Already in a calendar? <button type="button" class="link-btn" id="classes-cal">Subscribe with a calendar link</button> and changes show up on their own.</p>
+    </div>
   </dialog>
 
   <!-- ============ Trip mode ============ -->

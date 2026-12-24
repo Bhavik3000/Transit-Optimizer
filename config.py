@@ -1,5 +1,6 @@
 """Central configuration. Every secret comes from the environment, never from code."""
 import os
+import zoneinfo
 
 from dotenv import load_dotenv
 
@@ -55,5 +56,13 @@ SEARCH_VIEWBOX = os.getenv("SEARCH_VIEWBOX", "-123.33,49.0,-122.4,49.42")
 SEARCH_COUNTRY = os.getenv("SEARCH_COUNTRY", "ca")
 DEMO_LIMIT_PER_HOUR = int(os.getenv("DEMO_LIMIT_PER_HOUR", "120"))
 
-# Optional: background Web Push. Leave unset until keys are generated (see README).
-VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "")
+# Use the pinned tzdata package, not the host's copy. British Columbia stopped
+# changing clocks in 2026, and an older host copy would shift winter classes by an hour.
+zoneinfo.reset_tzpath(to=[])
+
+# Optional: turns on leave alerts (Web Push). Make one with scripts/generate_vapid.py.
+# The public key is derived from it.
+VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
+# Tells push services who is sending: a https:// or mailto: address.
+VAPID_SUBJECT = os.getenv("VAPID_SUBJECT") or next(
+    (o for o in ALLOWED_ORIGINS if o.startswith("https://")), "https://transit-optimizer.vercel.app")

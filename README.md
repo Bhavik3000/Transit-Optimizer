@@ -28,6 +28,7 @@ Transit Optimizer merges your calendar, live bus departures and the weather into
 - **Dynamic origin and stops.** Start from Home, School, any searched address, a campus preset or your current location. The planner finds stops near both ends, keeps only pairs that a bus actually connects (same trip seen at both stops, in order), and picks the pair with the least walking. You can pin a different stop, for example one with a shelter.
 - **Real ride times.** The ride is measured by matching the same trip at the boarding and alighting stops, not guessed. If no match is found, it falls back to a distance estimate and labels it.
 - **Minimal map.** MapLibre GL with OpenFreeMap tiles: open source, no API key. A schematic replaces it if tiles can't load.
+- **Leave alerts, with the app closed.** Add your weekly classes or a calendar link once. Each morning the server plans the trip to your first class, follows the bus, and sends a push before and at the moment to leave. If the bus is late, early or cancelled after the first alert, you get one that says so. If no plan can be trusted, it tells you instead of staying silent.
 - **Smart reminders.** Browser notifications before and at leave time, re-checked against live departures every 30 seconds.
 - **Grounded AI.** Gemini answers questions about the plan ("what if I miss it?") but is never allowed to invent a time: all times are computed in tested Python code and passed to it as data.
 - **Any calendar.** Google (one tap), or a subscription link from Apple iCloud, Outlook, Canvas or any `.ics` feed, re-read every 15 minutes so changes appear on their own. Weekly lectures (recurring events) are expanded correctly. A one-off `.ics` file upload works too. Feed links are fetched with SSRF protection and never sent back to the browser.
@@ -61,6 +62,9 @@ Browser (static PWA, ES modules, no build)          FastAPI backend (Render)
                                                      geo_service      Nominatim search (no key)
                                                      demo_transit     simulated provider for the demo
                                                      ai_service       Gemini, explanation only
+                                                     proactive_engine background timer for leave alerts
+                                                     alerts.py        whose class is next, what to send, when
+                                                     push_service     Web Push (VAPID, encrypted payloads)
 ```
 
 - **Provider interface.** `TransitService` and `DemoTransit` expose the same two calls (`nearby_stops`, `departures`), so another city's feed can be added without touching the planner.
@@ -103,6 +107,7 @@ Browser (static PWA, ES modules, no build)          FastAPI backend (Render)
    | `ALLOWED_ORIGINS` | in production | Comma-separated frontend origins, e.g. your Vercel URL |
    | `GOOGLE_CLIENT_ID` | no | Overrides the OAuth client ID |
    | `DATABASE_URL` | no | Defaults to a local SQLite file |
+   | `VAPID_PRIVATE_KEY` | no | Turns on leave alerts; see DEPLOY.md step 6 |
    | `LOCAL_TZ` | no | Default `America/Vancouver` |
 
 3. Start the API and the frontend:
@@ -125,9 +130,16 @@ pytest -q tests
 
 The planner, trip matching, Transitland parsing, auth and every endpoint are covered. GitHub Actions runs the suite on each pull request.
 
+## How leave alerts stay reliable on free hosting
+
+- **Sent once.** Each notification is claimed with a conditional database update before it is sent, so two server instances overlapping during a deploy can't both send it. If no device could be reached, the claim is released and retried.
+- **Sparing with limits.** The engine keeps the next due time in memory, so idle hours cost no database or transit requests. Stops confirmed one day are reused the next, and checks get closer together only as the leave time approaches.
+- **Honest when it fails.** If live times drop out, the alert uses the last plan and says so. A "leave now" that can't be delivered in time expires instead of arriving late.
+- **Tested as whole mornings.** The tests replay a day in 30-second steps: a normal day, a late bus, a cancelled bus, an outage, a moved class, a dead device.
+
 ## Roadmap
 
-- **Background push.** Web Push with VAPID keys plus an external scheduler (Render's free tier sleeps, so an in-process timer can't wake it). The server already exposes `/features` and a `/push/subscribe` placeholder that switches on when `VAPID_PUBLIC_KEY` is set.
+- **Alerts for the trip home**, and for days that don't start at home.
 - **Commute buddies.** Opt-in: see when friends are on the same bus. Needs accounts to be durable first (Postgres).
 - **Transfers.** Plans with one change, using Transitland's routing API.
 - **Learning.** Use past trips to learn each student's real walking speed and each route's reliability by time of day.

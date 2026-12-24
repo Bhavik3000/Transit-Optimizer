@@ -1,10 +1,10 @@
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 import config
@@ -24,7 +24,10 @@ from geo_service import GeoService
 from proactive_engine import engine
 from transit_service import TransitService
 from trip_service import build_plan, plan_day
+import alerts
 import calendar_feeds
+import push_service
+from push_service import push
 
 
 @asynccontextmanager
@@ -33,6 +36,7 @@ async def lifespan(app: FastAPI):
     database.init_db()
     engine.start()
     yield
+    engine.stop()
 
 
 app = FastAPI(title="Transit Optimizer API", version="2.0", lifespan=lifespan)
@@ -118,6 +122,41 @@ class IcsIn(BaseModel):
     tz: str | None = Field(default=None, max_length=64)
 
 
+_CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
+class WeeklyClassIn(BaseModel):
+    title: str = Field(min_length=1, max_length=80)
+    days: list[int] = Field(min_length=1, max_length=7)  # Monday is 0
+    start: str = Field(pattern=_CLOCK)
+    end: str = Field(pattern=_CLOCK)
+    until: date | None = None
+    location: str | None = Field(default=None, max_length=120)
+
+    @model_validator(mode="after")
+    def check(self):
+        self.days = sorted(set(self.days))
+        if not all(0 <= d <= 6 for d in self.days):
+            raise ValueError("days must be 0 (Monday) to 6 (Sunday)")
+        if self.end <= self.start:
+            raise ValueError("a class must end after it starts")
+        return self
+
+
+class PushKeys(BaseModel):
+    p256dh: str = Field(max_length=120)
+    auth: str = Field(max_length=40)
+
+
+class PushSubscriptionIn(BaseModel):
+    endpoint: str = Field(max_length=1000)
+    keys: PushKeys
+
+
+class PushEndpoint(BaseModel):
+    endpoint: str = Field(max_length=1000)
+
+
 class PreferencesIn(BaseModel):
     buffer_min: int = Field(default=5, ge=0, le=30)
     walk_pace: str = Field(default="normal", pattern="^(relaxed|normal|brisk)$")
@@ -173,6 +212,11 @@ def _tz(name: str | None) -> str:
         except (ZoneInfoNotFoundError, ValueError):
             pass
     return config.LOCAL_TZ
+
+
+def _replan_alerts(db: Session, user: models.User, forget_stops: bool = False) -> None:
+    alerts.invalidate(db, user.id, datetime.now(timezone.utc), forget_stops)
+    engine.poke()
 
 
 def _now_local() -> str:
@@ -255,8 +299,10 @@ def parse_calendar_file(body: IcsIn, request: Request):
 @app.get("/features")
 def features():
     """Lets the frontend show or hide features that need server keys."""
-    return {"push": bool(config.VAPID_PUBLIC_KEY), "vapid_public_key": config.VAPID_PUBLIC_KEY or None,
-            "buddies": False}
+    uptime = datetime.now(timezone.utc) - engine.started_at
+    return {"push": push.enabled, "vapid_public_key": push.public_key or None, "buddies": False,
+            # Hours without a restart mean the keep-awake ping works and alerts can fire.
+            "awake_min": int(uptime.total_seconds() // 60)}
 
 
 @app.get("/demo/stops/nearby")
@@ -293,6 +339,7 @@ def save_place(
     place.board_stop = _stop_dict(body.board_stop)
     place.alight_stop = _stop_dict(body.alight_stop)
     db.commit()
+    _replan_alerts(db, user, forget_stops=True)
     return place.to_dict()
 
 
@@ -304,6 +351,7 @@ def save_preferences(
     prefs = _prefs(db, user)
     prefs.buffer_min, prefs.walk_pace, prefs.remind_before_min = body.buffer_min, body.walk_pace, body.remind_before_min
     db.commit()
+    _replan_alerts(db, user)
     return prefs.to_dict()
 
 
@@ -362,6 +410,7 @@ async def add_feed(body: FeedIn, user: models.User = Depends(get_current_user),
     feed = models.CalendarFeed(user_id=user.id, label=label, url=url)
     db.add(feed)
     db.commit()
+    engine.poke()
     return {**feed.to_dict(), "events_found": len(events)}
 
 
@@ -373,30 +422,115 @@ def delete_feed(feed_id: int, user: models.User = Depends(get_current_user),
         raise HTTPException(404, "Calendar not found")
     db.delete(feed)
     db.commit()
+    engine.poke()
     return {"deleted": feed_id}
 
 
 @app.get("/calendar/events")
 async def calendar_events(user: models.User = Depends(get_current_user),
                           db: Session = Depends(database.get_db)):
-    """Upcoming events from every subscribed feed, merged. A broken feed is reported, not fatal."""
+    """Upcoming events from the weekly classes and every subscribed feed, merged.
+    A broken feed is reported, not fatal."""
     feeds = db.query(models.CalendarFeed).filter_by(user_id=user.id).all()
-    events, problems = [], []
+    now = datetime.now(timezone.utc)
+    classes = db.query(models.WeeklyClass).filter_by(user_id=user.id).all()
+    events = [e for e in alerts.timetable_events(classes, now.astimezone(ZoneInfo(config.LOCAL_TZ)).date(), 3)
+              if now - timedelta(hours=1) < datetime.fromisoformat(e["start"]) < now + timedelta(hours=36)]
+    problems = []
     for feed in feeds:
         try:
             events += await calendar_feeds.events_from_feed(feed.url, feed.label)
         except HTTPException as exc:
             problems.append({"id": feed.id, "label": feed.label, "error": exc.detail})
-    events.sort(key=lambda e: e["start"])
+    events.sort(key=lambda e: datetime.fromisoformat(e["start"]))
     return {"events": events[:50], "problems": problems}
 
 
+@app.get("/classes")
+def list_classes(user: models.User = Depends(get_current_user), db: Session = Depends(database.get_db)):
+    rows = db.query(models.WeeklyClass).filter_by(user_id=user.id).order_by(models.WeeklyClass.start)
+    return {"classes": [c.to_dict() for c in rows]}
+
+
+@app.post("/classes")
+def add_class(body: WeeklyClassIn, user: models.User = Depends(get_current_user),
+              db: Session = Depends(database.get_db)):
+    if db.query(models.WeeklyClass).filter_by(user_id=user.id).count() >= 30:
+        raise HTTPException(422, "You can add up to 30 classes")
+    row = models.WeeklyClass(user_id=user.id, **body.model_dump())
+    db.add(row)
+    db.commit()
+    engine.poke()
+    return row.to_dict()
+
+
+@app.delete("/classes/{class_id}")
+def delete_class(class_id: int, user: models.User = Depends(get_current_user),
+                 db: Session = Depends(database.get_db)):
+    if not db.query(models.WeeklyClass).filter_by(id=class_id, user_id=user.id).delete():
+        raise HTTPException(404, "Class not found")
+    db.commit()
+    engine.poke()
+    return {"deleted": class_id}
+
+
+# ---------- Leave alerts (Web Push) ----------
+
+push_test_limiter = RateLimiter(10)
+
+
+@app.get("/alerts")
+async def alert_status(user: models.User = Depends(get_current_user), db: Session = Depends(database.get_db)):
+    """What the setup screen shows: is everything in place, and what is the next alert?"""
+    kinds = {k for (k,) in db.query(models.Place.kind).filter_by(user_id=user.id)}
+    has_schedule = any(db.query(m.id).filter_by(user_id=user.id).first()
+                       for m in (models.WeeklyClass, models.CalendarFeed))
+    devices = db.query(models.PushSubscription).filter_by(user_id=user.id).count()
+    upcoming = await alerts.sync_user(db, user.id, datetime.now(timezone.utc)) if has_schedule else None
+    if upcoming is not None:
+        engine.poke()
+    return {"available": push.enabled, "devices": devices,
+            "ready": {"home": "home" in kinds, "school": "school" in kinds, "schedule": has_schedule},
+            "next": upcoming.to_dict() if upcoming else None}
+
+
 @app.post("/push/subscribe")
-def push_subscribe(user: models.User = Depends(get_current_user)):
-    """Placeholder for background Web Push: needs VAPID keys and an external scheduler."""
-    if not config.VAPID_PUBLIC_KEY:
-        raise HTTPException(501, "Background notifications are not set up on this server yet.")
-    raise HTTPException(501, "Push delivery is not implemented yet.")
+def push_subscribe(body: PushSubscriptionIn, user: models.User = Depends(get_current_user),
+                   db: Session = Depends(database.get_db)):
+    if not push.enabled:
+        raise HTTPException(501, "Leave alerts are not set up on this server yet.")
+    if not push_service.is_valid_subscription(body.endpoint, body.keys.p256dh, body.keys.auth):
+        raise HTTPException(422, "That doesn't look like a browser push subscription.")
+    sub = db.query(models.PushSubscription).filter_by(endpoint=body.endpoint).first()
+    if sub is None:
+        if db.query(models.PushSubscription).filter_by(user_id=user.id).count() >= 10:
+            raise HTTPException(422, "Alerts are already on for 10 devices")
+        sub = models.PushSubscription(endpoint=body.endpoint)
+        db.add(sub)
+    # A shared browser belongs to whoever turned alerts on last.
+    sub.user_id, sub.p256dh, sub.auth = user.id, body.keys.p256dh, body.keys.auth
+    db.commit()
+    engine.poke()
+    return {"subscribed": True}
+
+
+@app.post("/push/unsubscribe")
+def push_unsubscribe(body: PushEndpoint, user: models.User = Depends(get_current_user),
+                     db: Session = Depends(database.get_db)):
+    db.query(models.PushSubscription).filter_by(endpoint=body.endpoint, user_id=user.id).delete()
+    db.commit()
+    return {"subscribed": False}
+
+
+@app.post("/push/test")
+async def push_test(user: models.User = Depends(get_current_user), db: Session = Depends(database.get_db)):
+    push_test_limiter.check(user.email)
+    message = {"kind": "test", "title": "Leave alerts are working", "tag": "test", "url": "./",
+               "body": "This is how you'll hear from me when it's time to go."}
+    reached, _ = await alerts.deliver(db, user.id, message, ttl=60)
+    if not reached:
+        raise HTTPException(502, "The notification couldn't be delivered. Turn alerts off and on again on this device.")
+    return {"reached": reached}
 
 
 @app.get("/transit/{stop_id}")
