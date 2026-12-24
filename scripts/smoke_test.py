@@ -48,7 +48,12 @@ with httpx.Client(timeout=90) as c:
 
     for path in ("/me", "/calendar/feeds"):
         check(f"{path} needs sign-in", c.get(f"{API}{path}").status_code == 401)
-    check("features endpoint", c.get(f"{API}/features").status_code == 200)
+    r = c.get(f"{API}/features")
+    check("features endpoint", r.status_code == 200)
+    if r.status_code == 200:
+        f = r.json()
+        print(f"INFO leave alerts are {'on' if f['push'] else 'off (VAPID_PRIVATE_KEY is not set)'}; "
+              f"server awake for {f['awake_min']} min")
 
 print("\nReady." if not failures else f"\n{failures} check(s) failed.")
 sys.exit(1 if failures else 0)

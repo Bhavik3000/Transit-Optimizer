@@ -24,5 +24,7 @@ services:
         value: https://transit-optimizer.vercel.app,http://localhost:5500
       - key: ALLOWED_ORIGIN_REGEX
         value: https://transit-optimizer-[a-z0-9-]+\.vercel\.app
+      - key: VAPID_PRIVATE_KEY
+        sync: false   # turns on leave alerts; python scripts/generate_vapid.py prints one
       - key: LOCAL_TZ
         value: America/Vancouver

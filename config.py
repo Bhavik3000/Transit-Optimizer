@@ -1,5 +1,6 @@
 """Central configuration. Every secret comes from the environment, never from code."""
 import os
+import zoneinfo
 
 from dotenv import load_dotenv
 
@@ -55,12 +56,20 @@ SEARCH_VIEWBOX = os.getenv("SEARCH_VIEWBOX", "-123.33,49.0,-122.4,49.42")
 SEARCH_COUNTRY = os.getenv("SEARCH_COUNTRY", "ca")
 DEMO_LIMIT_PER_HOUR = int(os.getenv("DEMO_LIMIT_PER_HOUR", "400"))
 
-# Optional: background Web Push. Leave unset until keys are generated (see README).
-VAPID_PUBLIC_KEY = os.getenv("VAPID_PUBLIC_KEY", "")
-
 # The compiled TransLink timetable (scripts/build_timetable.py). GitHub Actions publishes a new
 # one every week; the server downloads it at startup. Set TIMETABLE_URL to "" to use only the local file.
 TIMETABLE_PATH = os.getenv("TIMETABLE_PATH", "data/timetable.npz")
 TIMETABLE_URL = os.getenv(
     "TIMETABLE_URL", "https://github.com/Bhavik3000/Transit-Optimizer/releases/download/timetable/timetable.npz")
 TRANSIT_TZ = "America/Vancouver"  # the zone TransLink's timetable is written in
+
+# Use the pinned tzdata package, not the host's copy. British Columbia stopped
+# changing clocks in 2026, and an older host copy would shift winter classes by an hour.
+zoneinfo.reset_tzpath(to=[])
+
+# Optional: turns on leave alerts (Web Push). Make one with scripts/generate_vapid.py.
+# The public key is derived from it.
+VAPID_PRIVATE_KEY = os.getenv("VAPID_PRIVATE_KEY", "")
+# Tells push services who is sending: a https:// or mailto: address.
+VAPID_SUBJECT = os.getenv("VAPID_SUBJECT") or next(
+    (o for o in ALLOWED_ORIGINS if o.startswith("https://")), "https://transit-optimizer.vercel.app")

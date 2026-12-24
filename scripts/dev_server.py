@@ -5,9 +5,11 @@
 What is swapped out (only in this process, never in production):
 - Transitland -> the demo provider (simulated buses around Kerrisdale and UBC)
 - Google sign-in -> POST /login with {"credential": "dev"} signs in dev@example.com
+- Leave alerts -> a throwaway push key, so real push notifications work locally
 - Gemini -> answers built from the plan
 Weather (Open-Meteo) and address search (Nominatim) stay real when reachable.
 """
+import base64
 import os
 import sys
 from pathlib import Path
@@ -23,8 +25,14 @@ os.environ.setdefault("SESSION_SECRET", "dev-only-secret-dev-only-secret-dev-onl
 os.environ.setdefault("TIMETABLE_URL", "")
 os.environ.setdefault("DATABASE_URL", "sqlite:///./dev.db")
 
+from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402
+
+os.environ.setdefault("VAPID_PRIVATE_KEY", base64.urlsafe_b64encode(
+    ec.generate_private_key(ec.SECP256R1()).private_numbers().private_value.to_bytes(32, "big")).decode())
+
 import uvicorn  # noqa: E402
 
+import alerts  # noqa: E402
 import auth  # noqa: E402
 import main  # noqa: E402
 from demo_transit import DemoTransit  # noqa: E402
@@ -43,6 +51,7 @@ def fake_ai(plan, question, events, now_local):
 
 auth.google_id_token.verify_oauth2_token = fake_google
 main.TransitService = DemoTransit
+alerts.TransitService = DemoTransit
 main.AIService.explain = staticmethod(fake_ai)
 
 if __name__ == "__main__":

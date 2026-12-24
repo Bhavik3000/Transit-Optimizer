@@ -7,6 +7,7 @@ import { api, session, GOOGLE_CLIENT_ID, ApiError, warmUp } from "./api.js";
 import { el, fmtTime, fmtWhen, dayWord, fmtDuration, fmtDistance, minutesUntil, toast, STATUS_TEXT } from "./format.js";
 import { renderMap } from "./map.js";
 import * as notify from "./notify.js";
+import { initAlerts, refreshAlerts, forgetDevice } from "./alerts.js";
 import { localAnswer } from "./answers.js";
 import { roll, buzz } from "./fx.js";
 import { boardName, segments } from "./itinerary.js";
@@ -233,6 +234,7 @@ function showApp() {
   renderTrip();
   renderDay();
   refreshPlan();
+  refreshAlerts();
   resumeTrip(tripHandlers());
 }
 
@@ -724,7 +726,7 @@ setInterval(() => {
 
 setInterval(() => {
   if (!$("app").hidden && document.visibilityState === "visible") {
-    if (!session.demo && state.feeds.length) loadFeedEvents();
+    if (!session.demo) loadFeedEvents();
   }
 }, 15 * 60000);
 
@@ -746,6 +748,7 @@ function wireStaticUi() {
     showLanding();
   });
   $("signout-btn").addEventListener("click", () => {
+    forgetDevice();
     session.clear();
     sessionStorage.removeItem("events");
     state.sources = { google: [], feeds: [], file: [] };
@@ -803,6 +806,17 @@ function wireStaticUi() {
   wireTrip();
   wireWays(render);
   wireCalendars();
+  initAlerts({
+    userName: () => state.name,
+    openPlace,
+    openCalendars,
+    onScheduleChange: loadFeedEvents,
+    sampleBody: () => {
+      const r = state.plan?.recommended;
+      return r ? `Catch the ${r.route} at ${fmtTime(r.depart_at)} from ${state.plan.board_stop.name}. You'll arrive about ${fmtTime(r.arrive_at)}.`
+        : "Catch the 49 at 8:20 from your stop.";
+    },
+  });
   $("settings-btn").addEventListener("click", openSettings);
 
   $("suggestions").addEventListener("click", (e) => {
@@ -967,6 +981,7 @@ function wirePlaceDialog() {
         const saved = await api.savePlace(kind, { ...point(pendingPlace), label: kind === "home" ? "Home" : pendingPlace.label });
         state.places[kind] = saved;
         pendingPlace = saved;
+        refreshAlerts();
       } catch (err) {
         toast(err.message);
       }
@@ -1075,7 +1090,7 @@ function openSettings() {
   document.querySelector(`input[name="pace"][value="${state.prefs.walk_pace}"]`).checked = true;
   const perm = notify.permission();
   $("notif-state").textContent = {
-    granted: "Notifications are on. Reminders fire while the app is open in a tab or installed.",
+    granted: "Notifications are on. This also sets the heads-up time for leave alerts.",
     denied: "Notifications are blocked in your browser, so reminders show inside the app only.",
     default: "You'll be asked to allow notifications the first time you set a reminder.",
     unsupported: "This browser doesn't support notifications.",
@@ -1142,7 +1157,7 @@ function renderFeeds() {
     ...state.feeds.map((f) => el("li", {}, el("span", {}, el("b", {}, f.label), el("span", { class: "sub" }, f.host)),
       el("button", { type: "button", class: "link-btn", onclick: () => removeFeed(f.id) }, "Remove"))),
   ];
-  if (state.sources.google.length && !session.demo) items.push(el("li", {}, el("span", {}, el("b", {}, "Google Calendar"), el("span", { class: "sub" }, "Connected for this session"))));
+  if (state.sources.google.length && !session.demo) items.push(el("li", {}, el("span", {}, el("b", {}, "Google Calendar"), el("span", { class: "sub" }, "Connected for this session. For leave alerts, subscribe with its secret iCal link instead."))));
   if (state.sources.file.length) {
     items.push(el("li", {}, el("span", {}, el("b", {}, "Uploaded file"), el("span", { class: "sub" }, `${state.sources.file.length} events`)),
       el("button", { type: "button", class: "link-btn", onclick: () => { state.sources.file = []; localStorage.removeItem("fileEvents"); mergeEvents(); renderFeeds(); refreshPlan(); } }, "Remove")));
@@ -1153,15 +1168,18 @@ function renderFeeds() {
 async function loadFeeds() {
   try {
     state.feeds = (await api.feeds()).feeds;
-    if (state.feeds.length) await loadFeedEvents();
+    await loadFeedEvents(); // weekly classes count too, so load even with no feeds
   } catch { /* calendars are optional */ }
 }
 
 async function loadFeedEvents() {
   try {
     const { events, problems } = await api.feedEvents();
+    const before = arriveBy()?.at;
     state.sources.feeds = events;
     mergeEvents();
+    // The first plan often runs before the schedule has loaded: aim it at the class now.
+    if (!$("app").hidden && arriveBy()?.at !== before) refreshPlan({ quiet: true });
     problems.forEach((p) => toast(`${p.label}: ${p.error}`));
     renderTrip();
     renderDay();
@@ -1175,6 +1193,7 @@ async function removeFeed(id) {
     await loadFeedEvents();
     renderFeeds();
     refreshPlan();
+    refreshAlerts();
   } catch (e) {
     toast(e.message);
   }
@@ -1195,6 +1214,7 @@ function wireCalendars() {
       await loadFeedEvents();
       renderFeeds();
       refreshPlan();
+      refreshAlerts();
     } catch (e) {
       toast(e.message, 7000);
     } finally {

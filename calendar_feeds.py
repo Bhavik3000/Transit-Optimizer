@@ -122,10 +122,11 @@ def parse_ics(text: str, now: datetime | None = None, hours: int = 36, source: s
     return events[:50]
 
 
-async def events_from_feed(url: str, label: str = "calendar", now: datetime | None = None) -> list[dict]:
+async def events_from_feed(url: str, label: str = "calendar", now: datetime | None = None,
+                           hours: int = 36) -> list[dict]:
     url = normalize_url(url)
     text = await _cache.get_or_fetch(("ics", url), lambda: _fetch(url))
-    return parse_ics(text, now=now, source=label)
+    return parse_ics(text, now=now, hours=hours, source=label)
 
 
 def provider_hint(url: str) -> str:

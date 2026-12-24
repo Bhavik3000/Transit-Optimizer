@@ -463,10 +463,30 @@ body.trip-open { overflow: hidden; }
   .track-steps.many { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .track-steps.many li:not(:first-child) { text-align: left; }
 }
-/* Phones: the top bar must fit weather, calendar, settings and sign out. */
-@media (max-width: 640px) {
-  .weather-chip { font-size: 0; }
-  .weather-chip strong { font-size: .85rem; margin: 0; }
-  .topbar .brand span { display: none; }
-}
 @media (prefers-color-scheme: light) { .btn-go { color: #fff; } }
+
+/* Leave alerts */
+.alerts-body { display: grid; gap: .6rem; }
+.alerts-actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: 1rem; }
+.alerts-actions:empty { display: none; }
+.warn { color: var(--tight); }
+.warn:empty { display: none; }
+.alert-steps { list-style: none; display: grid; gap: .4rem; }
+.alert-steps li { display: flex; align-items: center; gap: .6rem; min-height: 32px; }
+.alert-steps li.done { color: var(--muted); }
+.alert-steps .link-btn { margin-left: auto; min-height: 32px; }
+.alert-steps .tick { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line-strong); font-size: .8rem; color: var(--ok); }
+.class-form { display: grid; gap: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.text-input { min-height: 44px; padding: 0 1rem; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface-2); }
+.class-times { display: flex; flex-wrap: wrap; gap: .8rem; }
+.day-row .seg span { padding: 0 .75rem; border: 1px solid var(--line); }
+.day-row .seg input:checked + span { background: var(--accent); color: var(--accent-ink); }
+#alerts-pill:empty { display: none; }
+
+/* Phones: temperature only, so Settings and Sign out stay on screen. */
+@media (max-width: 640px) {
+  .weather-chip { font-size: 0; gap: 0; }
+  .weather-chip strong { font-size: .88rem; }
+  .topbar-right { gap: .1rem; }
+  body:has(#app:not([hidden])) .brand span { display: none; }
+}

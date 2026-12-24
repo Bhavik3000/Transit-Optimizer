@@ -331,6 +331,14 @@ def test_a_direct_bus_is_still_planned_the_old_way(use):
     assert plan["transfers"] == 0 and plan["recommended"]["route"] == "30" and plan["stops_verified"]
 
 
+def test_an_earlier_plan_can_be_checked_again_with_its_own_stops(use):
+    tt = use(city(TWO_BUSES))
+    first = run(trip_service.build_plan(ScheduleTransit(tt), HOME, CAMPUS, at(9, 30), now=at(7)))
+    again = run(trip_service.build_plan(ScheduleTransit(tt), HOME, CAMPUS, at(9, 30), now=at(7, 5),
+                                        board_stop=first["board_stop"], alight_stop=first["alight_stop"]))
+    assert again["recommended"]["trip_id"] == first["recommended"]["trip_id"]
+
+
 def test_no_way_at_all_is_a_clear_404(use):
     from fastapi import HTTPException
     tt = use(city({"010": ([("A", 0), ("B", 4)], EVERY_10), "020": TWO_BUSES["020"]}))  # a gap between B and C

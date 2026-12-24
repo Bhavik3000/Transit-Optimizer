@@ -27,6 +27,7 @@ DAY_PLAN_LIMIT_S = 36 * 3600
 WALK_ONLY_M = 1200  # closer than this, walking beats waiting for a bus
 
 
+TIMETABLE_STOP = "tt-"
 NO_DIRECT_BUS = "No single bus connects these two places, and no trip with transfers was found."
 
 
@@ -159,6 +160,10 @@ async def build_plan(
     verified = None
     candidates: list[dict] = []
     choices: list[dict] = []
+    # Stops read off a timetable trip have no Transitland id to look up. If a caller hands them
+    # back (a re-check of an earlier plan), choose the stops again.
+    if any(s and s["id"].startswith(TIMETABLE_STOP) for s in (board_stop, alight_stop)):
+        board_stop = alight_stop = None
     pinned = board_stop is not None
 
     async def with_transfers() -> dict | None:
@@ -238,8 +243,8 @@ def _describe(provider, origin, dest, now, zone, weather, options, picks, arrive
     if board_stop is None:
         rides = [leg for leg in rec.legs if leg.kind == "ride"]
         first, last = (rides[0].from_place, rides[-1].to_place) if rides else (rec.legs[0].from_place, rec.legs[-1].to_place)
-        board_stop = {"id": f"tt-{first['name']}", **first, "routes": [rec.route]}
-        alight_stop = {"id": f"tt-{last['name']}", **last, "routes": [rides[-1].route] if rides else []}
+        board_stop = {"id": f"{TIMETABLE_STOP}{first['name']}", **first, "routes": [rec.route]}
+        alight_stop = {"id": f"{TIMETABLE_STOP}{last['name']}", **last, "routes": [rides[-1].route] if rides else []}
         walk_to = rec.legs[0].minutes if rec.legs[0].kind == "walk" else 0.0
         walk_from = rec.legs[-1].minutes if rides and rec.legs[-1].kind == "walk" else 0.0
 

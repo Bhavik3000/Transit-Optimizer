@@ -1,8 +1,8 @@
-// Service worker: offline app shell and notification clicks.
+// Service worker: offline app shell, leave alerts from the server, and notification clicks.
 // API calls are never cached: stale bus times are worse than none.
 const CACHE = "to-shell-v6";
 const SHELL = ["./", "./index.html", "./styles.css", "./icon.svg", "./manifest.json",
-  "./js/app.js", "./js/api.js", "./js/format.js", "./js/map.js", "./js/notify.js", "./js/answers.js",
+  "./js/app.js", "./js/api.js", "./js/format.js", "./js/map.js", "./js/notify.js", "./js/alerts.js", "./js/answers.js",
   "./js/fx.js", "./js/trip.js", "./js/itinerary.js", "./js/routes.js",
   "./icons/icon-192.png", "./icons/apple-touch-icon.png"];
 
@@ -31,6 +31,23 @@ self.addEventListener("fetch", (e) => {
       })
       .catch(() => caches.match(e.request)),
   );
+});
+
+// A leave alert (see alerts.py). Every push must show a notification, or browsers revoke permission.
+self.addEventListener("push", (e) => {
+  let m = {};
+  try {
+    m = e.data.json();
+  } catch { /* shown with the defaults below */ }
+  e.waitUntil(self.registration.showNotification(m.title || "Check your trip", {
+    body: m.body || "Open the app to see when to leave.",
+    icon: "icons/icon-192.png",
+    badge: "icons/icon-192.png",
+    tag: m.tag || "leave",
+    renotify: true,
+    requireInteraction: m.kind === "go",
+    vibrate: m.kind === "go" ? [200, 100, 200, 100, 200] : [150, 80, 150],
+  }));
 });
 
 self.addEventListener("notificationclick", (e) => {
