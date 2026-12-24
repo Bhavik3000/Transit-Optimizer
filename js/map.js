@@ -4,15 +4,18 @@
 // card is never blank.
 
 import { steps } from "./itinerary.js";
+import { isDark } from "./theme.js";
 
 const MAPLIBRE_JS = "https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js";
 const MAPLIBRE_CSS = "https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css";
-const dark = matchMedia("(prefers-color-scheme: dark)").matches;
-const STYLE = `https://tiles.openfreemap.org/styles/${dark ? "dark" : "positron"}`;
+const styleUrl = () => `https://tiles.openfreemap.org/styles/${isDark() ? "dark" : "positron"}`;
 
 let map = null;
 let markers = [];
 let loading = null;
+
+// Switching theme swaps the base map; the trip is drawn again on the next refresh.
+window.addEventListener("themechange", () => map?.setStyle(styleUrl()));
 
 function loadLibrary() {
   if (window.maplibregl) return Promise.resolve(window.maplibregl);
@@ -93,7 +96,7 @@ export async function renderMap(container, plan, option = null) {
     container.innerHTML = "";
     map = new lib.Map({
       container,
-      style: STYLE,
+      style: styleUrl(),
       center: [p[1].lon, p[1].lat],
       zoom: 12,
       attributionControl: { compact: true },
@@ -120,7 +123,7 @@ export async function renderMap(container, plan, option = null) {
     });
     map.addLayer({
       id: "ride", type: "line", source: "trip", filter: ["==", ["get", "kind"], "ride"],
-      paint: { "line-color": dark ? "#6e9bff" : "#2f5bea", "line-width": 5, "line-opacity": 0.85 },
+      paint: { "line-color": isDark() ? "#7aa2ff" : "#2f5bea", "line-width": 5, "line-opacity": 0.85 },
       layout: { "line-cap": "round" },
     });
   } else {

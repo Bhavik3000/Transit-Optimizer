@@ -5,8 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Transit Optimizer · know when to leave</title>
   <meta name="description" content="Your classes, live buses and the weather, turned into one answer: the latest moment you can leave and still be on time.">
-  <meta name="theme-color" content="#0c0f14" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f4f6fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#07090e">
+  <script>
+    // Theme before first paint, so there is no flash: dark unless the student chose otherwise.
+    (function () {
+      var c = "dark";
+      try { c = localStorage.getItem("theme") || "dark"; } catch (e) {}
+      if (c === "auto") c = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+      document.documentElement.dataset.theme = c === "light" ? "light" : "dark";
+    })();
+  </script>
   <!-- The backend URL. Change this one line if the API moves. -->
   <meta name="api-base" content="https://transit-optimizer-ai-backend.onrender.com">
   <link rel="manifest" href="manifest.json">
@@ -22,6 +30,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script type="module" src="js/theme.js"></script>
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
@@ -67,28 +76,43 @@
         </div>
         <p class="fine">Sign-in is only used to save your places. Calendar access is optional and read-only.</p>
       </div>
+      <div class="landing-art">
+      <figure class="preview" aria-label="Example: leave in 12 minutes for the 49 toward UBC">
+        <div class="preview-ring" aria-hidden="true">
+          <svg viewBox="0 0 120 120"><defs><linearGradient id="pv-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3ddc97"/><stop offset="1" stop-color="#7aa2ff"/></linearGradient></defs>
+            <circle cx="60" cy="60" r="52" class="track"/><circle cx="60" cy="60" r="52" class="fill"/></svg>
+          <div class="preview-count"><b>12</b><span>min</span></div>
+        </div>
+        <figcaption>
+          <span class="pill comfortable live">On time · live</span>
+          <strong>Leave at 8:29 AM</strong>
+          <span class="muted">for the <span class="route mini">49</span> toward UBC, arrive 8:54 for CPSC 310</span>
+          <span class="preview-runway" aria-hidden="true"><i class="f"></i><i class="w"></i><i class="r"></i><i class="w"></i></span>
+        </figcaption>
+      </figure>
       <ul class="value-grid" aria-label="What makes it different">
         <li>
           <span class="value-icon" aria-hidden="true">↤</span>
-          <h3>Plans backwards from class</h3>
+          <h2>Plans backwards from class</h2>
           <p>Finds the last bus that still gets you there with your chosen buffer, not the first one leaving.</p>
         </li>
         <li>
           <span class="value-icon" aria-hidden="true">⇆</span>
-          <h3>A backup before you need it</h3>
+          <h2>A backup before you need it</h2>
           <p>See what happens if you miss it, and a safer earlier bus for exam days.</p>
         </li>
         <li>
           <span class="value-icon" aria-hidden="true">☂</span>
-          <h3>Weather changes the math</h3>
+          <h2>Weather changes the math</h2>
           <p>Rain and snow slow your walk, so the plan pads walking time and tells you why.</p>
         </li>
         <li>
           <span class="value-icon" aria-hidden="true">◔</span>
-          <h3>A nudge at the right minute</h3>
+          <h2>A nudge at the right minute</h2>
           <p>A heads-up before it's time, re-checked against live buses before it fires.</p>
         </li>
       </ul>
+      </div>
     </section>
 
     <!-- ============ App ============ -->
@@ -308,6 +332,14 @@
         <span>Heads-up <output id="remind-out">5</output> min before it's time to leave</span>
         <input type="range" id="remind" min="0" max="20" step="1" value="5">
       </label>
+      <fieldset class="field">
+        <legend>Appearance</legend>
+        <div class="seg-row theme-row">
+          <label class="seg"><input type="radio" name="theme" value="dark"><span>Dark</span></label>
+          <label class="seg"><input type="radio" name="theme" value="light"><span>Light</span></label>
+          <label class="seg"><input type="radio" name="theme" value="auto"><span>Match device</span></label>
+        </div>
+      </fieldset>
       <p class="small muted" id="notif-state"></p>
       <div class="sheet-foot">
         <button class="btn btn-primary" value="save">Save</button>
