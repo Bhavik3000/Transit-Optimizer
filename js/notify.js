@@ -6,7 +6,7 @@
 // student is told. This is what a static alarm can't do.
 //
 // Limitation, stated in the UI: this runs while the app is open (a tab or the
-// installed PWA). Background push needs a server-side scheduler (roadmap).
+// installed PWA). For alerts with the app closed, see alerts.js.
 
 import { fmtTime, minutesUntil, toast } from "./format.js";
 
