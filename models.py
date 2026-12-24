@@ -179,3 +179,26 @@ class LeaveAlert(Base):
         return {"title": self.event_title, "start": iso(self.event_start), "leave_at": iso(self.leave_at),
                 "depart_at": iso(self.depart_at), "route": self.route, "board_stop": self.board_name,
                 "problem": self.problem, "done": self.go_sent_at is not None}
+
+
+class Reminder(Base):
+    """One "Remind me" for one bus, sent only to the device that asked (see reminders.py)."""
+    __tablename__ = "reminders"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    endpoint = Column(String(1000), unique=True, nullable=False)  # one reminder per device
+    p256dh = Column(String(120), nullable=False)
+    auth = Column(String(40), nullable=False)
+
+    trip_id = Column(String(200), nullable=False)
+    stop_id = Column(String(120), nullable=True)  # empty: no live times to follow
+    route = Column(String(60), nullable=False)
+    board_name = Column(String(200), nullable=False)
+    leave_at = Column(UTCDateTime, nullable=False)
+    depart_at = Column(UTCDateTime, nullable=False)
+    remind_min = Column(Integer, nullable=False)
+
+    next_check_at = Column(UTCDateTime, index=True, nullable=False)
+    heads_up_sent_at = Column(UTCDateTime, nullable=True)
+    go_sent_at = Column(UTCDateTime, nullable=True)

@@ -7,7 +7,7 @@ import { api, session, GOOGLE_CLIENT_ID, ApiError, warmUp } from "./api.js";
 import { el, fmtTime, fmtWhen, dayWord, fmtDuration, fmtDistance, minutesUntil, toast, STATUS_TEXT } from "./format.js";
 import { renderMap } from "./map.js";
 import * as notify from "./notify.js";
-import { initAlerts, refreshAlerts, forgetDevice } from "./alerts.js";
+import { initAlerts, refreshAlerts, forgetDevice, pushTarget, cancelServerReminder } from "./alerts.js";
 import { localAnswer } from "./answers.js";
 import { roll, buzz } from "./fx.js";
 import { boardName, segments } from "./itinerary.js";
@@ -474,7 +474,7 @@ function renderHero() {
   const rb = $("remind-btn");
   rb.classList.toggle("on", !!armed);
   rb.querySelector("span").textContent = armed
-    ? `Reminder on · ${fmtTime(new Date(new Date(r.leave_at) - r.remind_before * 60000))}`
+    ? `Reminder on · ${fmtTime(minutesUntil(r.leave_at) > r.remind_before ? new Date(new Date(r.leave_at) - r.remind_before * 60000) : r.leave_at)}`
     : "Remind me";
   rb.setAttribute("aria-pressed", armed ? "true" : "false");
 
@@ -835,17 +835,51 @@ function wireStaticUi() {
 async function toggleReminder() {
   const opt = currentOption();
   if (!opt) return;
-  const r = notify.load();
-  if (r && r.trip_id === opt.trip_id) {
+  const current = notify.load();
+  if (current && current.trip_id === opt.trip_id) {
     notify.disarm();
+    if (current.on_server) cancelServerReminder().catch(() => toast("Couldn't reach the server, so this reminder may still arrive."));
     toast("Reminder cancelled.");
     return renderHero();
   }
-  const { permission } = await notify.arm(opt, state.prefs.remind_before_min);
-  const when = fmtTime(new Date(new Date(opt.leave_at) - state.prefs.remind_before_min * 60000));
-  toast(permission === "granted"
-    ? `I'll nudge you at ${when}, and again at ${fmtTime(opt.leave_at)}. If the bus runs late, the reminder moves with it. Keep this app open.`
-    : "Notifications are blocked, so the reminder will show here in the app. You can allow them in your browser settings.", 7000);
+
+  // Turn it on right away, so the tap always gets a visible answer. Permission
+  // and the server come after, and can take a while on a phone.
+  const lead = state.prefs.remind_before_min;
+  const boardStop = opt.legs[0].start_at ? null : state.plan.board_stop.id;
+  const board = boardName(opt, state.plan);
+  notify.arm(opt, lead, false);
+  renderHero();
+  if (notify.permission() === "default") toast("Allow notifications when your phone or browser asks.", 6000);
+  await notify.askPermission();
+
+  let { subscription, reason } = await pushTarget();
+  if (subscription) {
+    try {
+      await api.setReminder({
+        subscription, trip_id: opt.trip_id, stop_id: boardStop, route: opt.route, board_name: board,
+        leave_at: opt.leave_at, depart_at: opt.depart_at,
+      });
+    } catch {
+      reason = "server";
+    }
+  }
+  const now = notify.load();
+  if (now?.trip_id !== opt.trip_id) { // cancelled, or moved to another bus, while we waited
+    if (!reason && !now) cancelServerReminder().catch(() => {});
+    return;
+  }
+  if (!reason) notify.arm(opt, lead, true);
+  const when = lead && minutesUntil(opt.leave_at) > lead
+    ? `at ${fmtTime(new Date(new Date(opt.leave_at) - lead * 60000))} and again at ${fmtTime(opt.leave_at)}`
+    : `at ${fmtTime(opt.leave_at)}`;
+  toast({
+    demo: `I'll remind you ${when}. In the demo, keep this page open.`,
+    ios: `I'll remind you ${when}, but only while this page is open. To get reminders with your phone locked, tap Share, then Add to Home Screen, and set it from there.`,
+    unsupported: `I'll remind you ${when}, but only while this page is open: this browser can't get notifications in the background.`,
+    blocked: `Notifications aren't allowed yet, so I'll remind you ${when} inside the app only. To fix it, allow notifications for this app in your phone or browser settings, then set the reminder again.`,
+    server: `I'll remind you ${when}, but only while this page stays open and the screen is on.`,
+  }[reason] || `I'll notify you ${when}. You can lock your phone.`, 9000);
   renderHero();
 }
 
@@ -882,7 +916,8 @@ async function ask(question) {
     const plan = state.plan && { ...state.plan, recommended: opt };
     const { reply } = await api.chat({ question, plan, events: state.events.slice(0, 5) });
     box.className = "answer";
-    box.textContent = reply;
+    // No reply means Gemini failed. The plan can still answer the common questions.
+    box.textContent = reply || `${localAnswer(question, state.plan, opt)}\n\n(The AI assistant isn't responding, so this answer comes straight from your plan.)`;
   } catch (e) {
     box.className = "answer";
     box.textContent = localAnswer(question, state.plan, opt) + (e.status === 429 ? "\n\n(You've hit the hourly question limit; this answer came from the plan.)" : "");

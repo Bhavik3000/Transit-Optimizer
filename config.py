@@ -46,6 +46,8 @@ ALLOWED_ORIGINS = [
 ALLOWED_ORIGIN_REGEX = os.getenv("ALLOWED_ORIGIN_REGEX") or None
 
 SESSION_TTL_HOURS = int(os.getenv("SESSION_TTL_HOURS", "12"))
+# Optional: try this Gemini model first (see MODELS in ai_service.py).
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "")
 CHAT_LIMIT_PER_HOUR = int(os.getenv("CHAT_LIMIT_PER_HOUR", "30"))
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./transit.db")
 

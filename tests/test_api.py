@@ -5,6 +5,7 @@ import pytest
 import auth
 import main
 import trip_service
+from ai_service import Answer
 from demo_transit import DEMO_PLACES, DemoTransit
 
 
@@ -76,12 +77,12 @@ def test_chat_is_grounded_on_the_plan(client, token, monkeypatch):
 
     def fake_explain(plan, question, events, now_local):
         seen["plan"] = plan
-        return "Because the 8:20 is late."
+        return Answer("Because the 8:20 is late.")
 
     monkeypatch.setattr(main.AIService, "explain", fake_explain)
     plan = {"recommended": {"trip_id": "t1", "route": "49"}, "board_stop": {"id": "s"}}
     res = client.post("/chat", headers=h(token), json={"question": "why?", "plan": plan})
-    assert res.json() == {"reply": "Because the 8:20 is late.", "grounded_on": "t1"}
+    assert res.json() == {"reply": "Because the 8:20 is late.", "problem": None, "grounded_on": "t1"}
     assert seen["plan"]["recommended"]["route"] == "49"
 
 

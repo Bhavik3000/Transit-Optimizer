@@ -79,4 +79,5 @@ All checks should pass. Then on your phone: open the site, sign in, set Home and
 ## Known limits of the free tiers
 
 - Render's free web service sleeps after ~15 minutes idle; the first request then takes 30 to 60 seconds. The app pings the server as soon as the page opens and shows a "waking up" message meanwhile. The keep-awake ping in step 6 or a paid instance (~$7/month) removes this.
-- **Remind me** follows one bus while the app is open. **Leave alerts** (step 6) work with the app closed.
+- **Remind me** and **Leave alerts** reach a locked phone only after step 6. Without it, Remind me works while the page is open.
+- If the AI chat falls back to answers from the plan, open `/features` on the API right after asking: `assistant` is `ok`, `key` (Google rejected `GEMINIAI_API_KEY`), `limit` (quota used up), `model` (no listed model is available to this key; set `GEMINI_MODEL` to one that is) or `error`.
