@@ -40,6 +40,12 @@ with httpx.Client(timeout=90) as c:
     rec = r.json().get("recommended") if r.status_code == 200 else None
     check("demo plan", rec is not None, r.json().get("summary", r.text[:120]) if r.status_code == 200 else r.text[:120])
 
+    r = c.post(f"{API}/demo/routes", json=body | {"coffee": "starbucks"})
+    data = r.json() if r.status_code == 200 else {}
+    check("routes and coffee stops", r.status_code == 200,
+          f"{len(data['routes'])} routes, {len(data['coffee'] or [])} coffee stops" if data.get("available")
+          else "timetable not loaded (or it is night in Vancouver, when the demo is simulated)")
+
     for path in ("/me", "/calendar/feeds"):
         check(f"{path} needs sign-in", c.get(f"{API}{path}").status_code == 401)
     r = c.get(f"{API}/features")

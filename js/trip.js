@@ -9,6 +9,7 @@
 // app is built for: leaving on time, not early "just in case".
 
 import { el, fmtTime, fmtDuration, minutesUntil } from "./format.js";
+import { boardName, steps } from "./itinerary.js";
 import { buzz, confetti } from "./fx.js";
 
 const STATS = "stats";
@@ -75,7 +76,7 @@ let ctx = null; // { plan, option, onMissed, onShare }
 export function activeTrip() {
   try {
     const t = JSON.parse(sessionStorage.getItem(TRIP));
-    return t && minutesUntil(t.option.arrive_at) > -10 ? t : null;
+    return t?.steps && minutesUntil(t.option.arrive_at) > -10 ? t : null;
   } catch {
     return null;
   }
@@ -83,7 +84,7 @@ export function activeTrip() {
 
 export function startTrip(plan, option, handlers) {
   const result = record(plan, option);
-  sessionStorage.setItem(TRIP, JSON.stringify({ option, board: plan.board_stop.name, alight: plan.alight_stop.name, dest: plan.destination.label }));
+  sessionStorage.setItem(TRIP, JSON.stringify({ option, steps: steps(option, plan), board: boardName(option, plan), dest: plan.destination.label }));
   ctx = { ...handlers };
   open();
   if (result.milestone) {
@@ -125,34 +126,42 @@ function tick() {
   if (!t) return endTrip();
   const o = t.option;
   const now = Date.now();
-  const legs = o.legs;
-  const walkEnd = new Date(o.depart_at).getTime() - legs[1].minutes * 60000;
-  const rideEnd = new Date(o.depart_at).getTime() + legs[2].minutes * 60000;
   const start = new Date(o.leave_at).getTime();
   const end = new Date(o.arrive_at).getTime();
+  // A bus is "still boarding" for a minute after its time.
+  const i = t.steps.findIndex((x) => now < x.end + (x.kind === "wait" ? 60000 : 0));
+  const step = t.steps[i];
+  const ride = i < 0 ? null : t.steps.slice(i).find((x) => x.kind === "ride" || x.kind === "errand");
+  const left = (ms) => fmtDuration(Math.ceil((ms - now) / 60000));
+  const arriving = `You'll arrive about ${fmtTime(o.arrive_at)}.`;
 
   let stage, kicker, sub;
-  const toBus = minutesUntil(o.depart_at, now);
-  if (now < walkEnd) {
-    stage = `Walk to ${t.board}`;
-    kicker = toBus >= 1 ? `The ${o.route} is due in ${fmtDuration(Math.floor(toBus))}` : `The ${o.route} is due now`;
-    sub = `Bus at ${fmtTime(o.depart_at)}${o.realtime ? " (live)" : ""}. You'll arrive about ${fmtTime(o.arrive_at)}.`;
-  } else if (now < new Date(o.depart_at).getTime() + 60000) {
-    stage = toBus > 0 ? `Your bus is ${Math.ceil(toBus)} min away` : `Board the ${o.route}`;
-    kicker = `At ${t.board}`;
-    sub = `Look for the ${o.route} to ${o.headsign || "your destination"}.`;
-  } else if (now < rideEnd) {
-    stage = `On the ${o.route}`;
-    kicker = `Get off at ${t.alight}`;
-    sub = `In about ${fmtDuration(Math.ceil((rideEnd - now) / 60000))}. Arriving ${fmtTime(o.arrive_at)}.`;
-  } else if (now < end) {
-    stage = `Walk to ${t.dest || "your destination"}`;
-    kicker = "Almost there";
-    sub = `About ${fmtDuration(Math.ceil((end - now) / 60000))} to go.`;
-  } else {
+  if (!step) {
     stage = "You made it";
     kicker = `Arrived about ${fmtTime(o.arrive_at)}`;
     sub = o.slack_min != null && o.slack_min >= 0 ? `With about ${Math.floor(o.slack_min)} min to spare.` : "";
+  } else if (step.kind === "ride") {
+    stage = `On the ${step.route}`;
+    kicker = `Get off at ${step.to.name}`;
+    sub = `In about ${left(step.end)}. ${arriving}`;
+  } else if (step.kind === "errand") {
+    stage = `Coffee at ${step.from.name}`;
+    kicker = `Leave by ${fmtTime(new Date(step.end).toISOString())}`;
+    sub = `You have about ${left(step.end)}. ${arriving}`;
+  } else if (step.kind === "wait") {
+    const due = (ride.start - now) / 60000;
+    stage = due > 0 ? `Your ${ride.route} is ${Math.ceil(due)} min away` : `Board the ${ride.route}`;
+    kicker = `At ${step.from.name}`;
+    sub = `Look for the ${ride.route} to ${ride.headsign || "your destination"}.${ride.nextAt ? ` If you miss it, the next is at ${fmtTime(ride.nextAt)}.` : ""}`;
+  } else if (ride?.kind === "ride") {
+    const due = (ride.start - now) / 60000;
+    stage = `Walk to ${step.to.name}`;
+    kicker = due >= 1 ? `The ${ride.route} is due in ${fmtDuration(Math.floor(due))}` : `The ${ride.route} is due now`;
+    sub = `It leaves at ${fmtTime(new Date(ride.start).toISOString())}. ${arriving}`;
+  } else {
+    stage = `Walk to ${ride ? step.to.name : t.dest || "your destination"}`;
+    kicker = ride ? "Coffee is next" : "Almost there";
+    sub = `About ${left(step.end)} to go.`;
   }
   if (stage !== lastStage) {
     if (lastStage) buzz([40]);
@@ -165,11 +174,14 @@ function tick() {
   const frac = Math.min(1, Math.max(0, (now - start) / (end - start)));
   document.getElementById("track-fill").style.width = `${frac * 100}%`;
   document.getElementById("track-bus").style.left = `${frac * 100}%`;
-  const steps = [
-    ["Leave", o.leave_at], [`${o.route} departs`, o.depart_at],
-    ["Get off", new Date(rideEnd).toISOString()], ["Arrive", o.arrive_at],
+  const marks = [
+    ["Leave", o.leave_at],
+    ...t.steps.filter((x) => x.kind === "ride" || x.kind === "errand")
+      .map((x) => [x.kind === "ride" ? `${x.route} departs` : "Coffee", new Date(x.start).toISOString()]),
+    ["Arrive", o.arrive_at],
   ];
-  document.getElementById("track-steps").replaceChildren(...steps.map(([label, at]) =>
+  document.getElementById("track-steps").classList.toggle("many", marks.length > 4);
+  document.getElementById("track-steps").replaceChildren(...marks.map(([label, at]) =>
     el("li", { class: new Date(at).getTime() <= now ? "done" : "" }, el("b", {}, fmtTime(at)), label)));
 }
 

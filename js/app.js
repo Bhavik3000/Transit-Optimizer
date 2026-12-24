@@ -10,6 +10,8 @@ import * as notify from "./notify.js";
 import { initAlerts, refreshAlerts, forgetDevice } from "./alerts.js";
 import { localAnswer } from "./answers.js";
 import { roll, buzz } from "./fx.js";
+import { boardName, segments } from "./itinerary.js";
+import { chosenWay, clearChoice, loadWays, resetWays, wayOptions, wireWays } from "./routes.js";
 import { startTrip, resumeTrip, wireTrip, streak, minutesWonThisWeek } from "./trip.js";
 
 const $ = (id) => document.getElementById(id);
@@ -270,6 +272,7 @@ async function refreshPlan({ quiet = false } = {}) {
   if (!state.from || !state.to) {
     state.plan = null;
     state.error = null;
+    resetWays();
     return render();
   }
   const target = arriveBy();
@@ -285,6 +288,7 @@ async function refreshPlan({ quiet = false } = {}) {
     tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
     exam_mode: state.exam,
   };
+  loadWays(body, { quiet });
   const ticket = ++inflight;
   if (!quiet) {
     state.loading = true;
@@ -299,7 +303,7 @@ async function refreshPlan({ quiet = false } = {}) {
     if (state.selectedTrip && !plan.options.some((o) => o.trip_id === state.selectedTrip && o.status !== "missed")) {
       state.selectedTrip = null;
     }
-    notify.track(plan);
+    notify.track({ ...plan, options: [...plan.options, ...wayOptions()] });
     refreshDay();
   } catch (e) {
     if (ticket !== inflight) return;
@@ -316,6 +320,8 @@ async function refreshPlan({ quiet = false } = {}) {
 function currentOption() {
   const p = state.plan;
   if (!p) return null;
+  const way = chosenWay();
+  if (way) return way.option;
   return (state.selectedTrip && p.options.find((o) => o.trip_id === state.selectedTrip)) || p.recommended;
 }
 
@@ -424,7 +430,8 @@ function renderHero() {
   actions.forEach((b) => (b.disabled = false));
 
   const left = minutesUntil(opt.leave_at);
-  const picked = state.selectedTrip && state.selectedTrip !== p.recommended?.trip_id;
+  const way = chosenWay();
+  const picked = way || state.selectedTrip && state.selectedTrip !== p.recommended?.trip_id;
   kicker.textContent = picked ? "Your pick · leave in" : "Leave in";
   if (left > 180) {
     // Hours away (planning tonight for tomorrow): a clock time reads better than "11 h 20 min".
@@ -448,17 +455,18 @@ function renderHero() {
   const day = dayWord(opt.leave_at);
   sub.replaceChildren(
     day ? `Leave ${day === "Tomorrow" ? "tomorrow" : `on ${day}`} at ` : "Leave at ", el("strong", {}, fmtTime(opt.leave_at)),
-    ` for the ${opt.route}${opt.headsign ? ` toward ${opt.headsign}` : ""} at ${fmtTime(opt.depart_at)} from ${p.board_stop.name}.`,
+    ` for the ${opt.route}${opt.headsign ? ` toward ${opt.headsign}` : ""} at ${fmtTime(opt.depart_at)} from ${boardName(opt, p)}.`,
   );
 
-  pill.className = !p.stops_verified ? "pill check" : `pill ${opt.status}${opt.realtime ? " live" : ""}`;
-  pill.textContent = !p.stops_verified ? "Direction unconfirmed" : opt.status === "free"
+  const unsure = !p.stops_verified && !way; // ways come from the timetable, so their direction is known
+  pill.className = unsure ? "pill check" : `pill ${opt.status}${opt.realtime ? " live" : ""}`;
+  pill.textContent = unsure ? "Direction unconfirmed" : opt.status === "free"
     ? (opt.realtime ? "Live" : "Scheduled")
     : `${STATUS_TEXT[opt.status]}${opt.realtime ? " · live" : ""}`;
 
   renderRunway(opt, p);
   $("summary").textContent = picked
-    ? `You picked the ${opt.route} at ${fmtTime(opt.depart_at)}. Recommended: the ${p.recommended.route} at ${fmtTime(p.recommended.depart_at)}.`
+    ? `You picked ${opt.via === "Walk" ? "walking" : `the ${opt.via || opt.route}`} at ${fmtTime(opt.depart_at)}${way?.shop ? `, with coffee at ${way.shop.name}` : ""}. Recommended: the ${p.recommended.via || p.recommended.route} at ${fmtTime(p.recommended.depart_at)}.`
     : p.summary;
 
   const r = notify.load();
@@ -483,20 +491,17 @@ function renderHero() {
 }
 
 function renderRunway(opt, p) {
-  const legs = opt.legs;
   const free = Math.max(0, Math.floor(minutesUntil(opt.leave_at)));
   // Hours away (planned the night before), free time would swamp the bar: show only the trip.
   const parts = free > 180 ? [] : [{ cls: "seg-free", min: free, label: "yours", strong: fmtDuration(free) }];
-  parts.push({ cls: "seg-walk", min: legs[0].minutes + legs[1].minutes, label: "walk", strong: fmtDuration(legs[0].minutes + legs[1].minutes) });
-  parts.push({ cls: "seg-ride", min: legs[2].minutes, label: `on the ${opt.route}${opt.ride_estimated ? " (est.)" : ""}`, strong: fmtDuration(legs[2].minutes) });
-  parts.push({ cls: "seg-walk", min: legs[3].minutes, label: "walk", strong: fmtDuration(legs[3].minutes) });
+  parts.push(...segments(opt));
   if (opt.slack_min != null) {
     if (opt.slack_min >= 0) parts.push({ cls: "seg-buffer", min: opt.slack_min, label: "spare", strong: fmtDuration(opt.slack_min) });
     else parts.push({ cls: "seg-late", min: -opt.slack_min, label: "late", strong: fmtDuration(-opt.slack_min) });
   }
   $("runway").replaceChildren(...parts.map((x) => el("span", { class: x.cls, style: `flex-grow:${Math.max(x.min, 0.8)}` })));
 
-  const swatch = (cls) => el("i", { class: cls, style: `background:var(--${{ "seg-free": "free", "seg-walk": "walk", "seg-ride": "ride", "seg-buffer": "free", "seg-late": "late" }[cls]})` });
+  const swatch = (cls) => el("i", { class: cls, style: `background:var(--${{ "seg-free": "free", "seg-walk": "walk", "seg-ride": "ride", "seg-errand": "tight", "seg-buffer": "free", "seg-late": "late" }[cls]})` });
   const items = parts.map((x) => el("li", {}, swatch(x.cls), el("b", {}, x.strong), ` ${x.label}`));
   items.push(el("li", {}, "Arrive ", el("b", {}, fmtTime(opt.arrive_at)),
     p.arrive_by ? ` · ${p.target_label ? p.target_label.split("·")[0].trim() : "target"} ${fmtTime(p.arrive_by)}` : ""));
@@ -517,12 +522,12 @@ function renderOptions() {
       "This stop may not have service right now. Try picking another stop on the map card."));
     return;
   }
-  const current = currentOption();
+  const current = chosenWay() ? null : currentOption();
   const tag = (o) => (o.trip_id === p.recommended?.trip_id ? "Best" : o.trip_id === p.safer?.trip_id ? "Safer" : o.trip_id === p.if_missed?.trip_id ? "Next" : null);
   list.replaceChildren(...p.options.map((o) => {
     const detail = o.status === "missed"
       ? `Left ${fmtTime(o.depart_at)}`
-      : `Leave ${fmtTime(o.leave_at)} · bus ${fmtTime(o.depart_at)}${o.delay_min > 0 ? ` (+${o.delay_min} late)` : ""} · arrive ${fmtTime(o.arrive_at)}`;
+      : `Leave ${fmtTime(o.leave_at)} · ${o.transfers ? `${o.via}, ` : "bus "}${fmtTime(o.depart_at)}${o.delay_min > 0 ? ` (+${o.delay_min} late)` : ""} · arrive ${fmtTime(o.arrive_at)}`;
     const t = tag(o);
     return el("li", {},
       el("button", {
@@ -530,6 +535,7 @@ function renderOptions() {
         "aria-pressed": current && o.trip_id === current.trip_id ? "true" : "false",
         disabled: o.status === "missed",
         onclick: () => {
+          clearChoice();
           state.selectedTrip = o.trip_id === p.recommended?.trip_id ? null : o.trip_id;
           render();
         },
@@ -574,15 +580,18 @@ let lastMapKey = "";
 function renderMapCard() {
   const p = state.plan;
   if (!p) return;
-  const key = [p.origin.lat, p.origin.lon, p.board_stop.id, p.alight_stop.id, p.destination.lat].join();
+  const opt = currentOption();
+  // Trips from the timetable carry their own stops; direct buses all share the plan's.
+  const own = opt?.legs[0].start_at ? opt : null;
+  const key = [p.origin.lat, p.origin.lon, p.board_stop.id, p.alight_stop.id, p.destination.lat, own?.trip_id, own?.via, chosenWay()?.key].join();
   const walkTo = p.walk_to_stop_min, walkFrom = p.walk_from_stop_min;
-  $("map-foot").textContent =
+  $("map-foot").textContent = own ? `${opt.via}. ${fmtDuration(opt.walk_min)} of walking in total, starting to ${boardName(opt, p)}.` :
     `${fmtDuration(walkTo)} walk to ${p.board_stop.name}, then ${fmtDuration(walkFrom)} from ${p.alight_stop.name}.` +
     (state.from.board_stop ? " You pinned this stop."
       : p.stop_choices?.length ? " Direction not confirmed yet: pick your stop." : " Picked automatically.");
   if (key === lastMapKey) return;
   lastMapKey = key;
-  renderMap($("map"), p).then((mode) => {
+  renderMap($("map"), p, own).then((mode) => {
     if (mode === "schematic") $("map-foot").textContent += " (Map tiles unavailable; showing a schematic.)";
   });
 }
@@ -650,7 +659,7 @@ function legNode(leg) {
     if (!r) return el("li", { class: "leg" }, icon("none"), el("span", { class: "muted" }, "No bus found for this leg in the next few hours."));
     return el("li", { class: "leg" }, icon("bus"),
       el("span", {},
-        el("b", {}, `Leave ${fmtTime(r.leave_at)}`), ` · ${r.route} at ${fmtTime(r.depart_at)} from ${leg.plan.board_stop.name}`,
+        el("b", {}, `Leave ${fmtTime(r.leave_at)}`), ` · ${r.via || r.route} at ${fmtTime(r.depart_at)} from ${leg.plan.board_stop.name}`,
         el("span", { class: "sub" }, `Arrive about ${fmtTime(r.arrive_at)}${leg.plan.if_missed ? ` · next ${leg.plan.if_missed.route} at ${fmtTime(leg.plan.if_missed.depart_at)}` : ""}`)));
   }
   return el("li", { class: "leg" }, icon("none"), el("span", { class: "muted" }, leg.message || "Couldn't plan this leg."));
@@ -795,6 +804,7 @@ function wireStaticUi() {
     renderHero();
   });
   wireTrip();
+  wireWays(render);
   wireCalendars();
   initAlerts({
     userName: () => state.name,
@@ -1118,6 +1128,7 @@ function tripHandlers() {
     toast,
     onShare: shareEta,
     onMissed: () => {
+      clearChoice();
       const next = state.plan?.if_missed;
       if (next) {
         state.selectedTrip = next.trip_id;

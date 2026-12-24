@@ -31,7 +31,11 @@ def _compact_plan(plan: dict) -> dict:
         o = plan.get(key)
         if o:
             out[key] = {k: o.get(k) for k in ("route", "headsign", "leave_at", "depart_at", "arrive_at",
-                                              "slack_min", "status", "realtime", "delay_min", "ride_min")}
+                                              "slack_min", "status", "realtime", "delay_min", "ride_min",
+                                              "via", "transfers")}
+            # Transfers and coffee stops: each step with its own times, and the fallback for each connection.
+            out[key]["steps"] = [{k: leg.get(k) for k in ("label", "start_at", "end_at", "next_at")}
+                                 for leg in o.get("legs") or [] if leg.get("start_at")]
     out["board_stop"] = (plan.get("board_stop") or {}).get("name")
     out["alight_stop"] = (plan.get("alight_stop") or {}).get("name")
     out["origin"] = (plan.get("origin") or {}).get("label")

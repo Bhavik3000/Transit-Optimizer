@@ -1,5 +1,5 @@
 // Thin client for the FastAPI backend. In demo mode the same calls go to the
-// /demo endpoints (real planner, simulated buses) and need no sign-in.
+// /demo endpoints (real planner, no account) and need no sign-in.
 
 const params = new URLSearchParams(location.search);
 const LOCAL = ["localhost", "127.0.0.1"].includes(location.hostname);
@@ -96,6 +96,7 @@ export const api = {
   nearbyStops: (lat, lon) =>
     request("GET", `${demo() ? "/demo" : ""}/stops/nearby?lat=${lat}&lon=${lon}`),
   plan: (body) => request("POST", demo() ? "/demo/plan" : "/plan", body),
+  routes: (body) => request("POST", demo() ? "/demo/routes" : "/routes", body),
   chat: (body) => request("POST", "/chat", body),
   syncCalendar: (accessToken) => request("POST", "/sync-calendar", { access_token: accessToken }),
   planDay: (body) => request("POST", demo() ? "/demo/plan/day" : "/plan/day", body),

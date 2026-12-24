@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -24,9 +25,11 @@ from geo_service import GeoService
 from proactive_engine import engine
 from transit_service import TransitService
 from trip_service import build_plan, plan_day
+from schedule_transit import ScheduleTransit
 import alerts
 import calendar_feeds
 import push_service
+import routes_service
 from push_service import push
 
 
@@ -35,7 +38,9 @@ async def lifespan(app: FastAPI):
     config.check_required_env()
     database.init_db()
     engine.start()
+    loading = asyncio.create_task(routes_service.store.get())  # don't delay startup for the timetable
     yield
+    loading.cancel()
     engine.stop()
 
 
@@ -95,6 +100,12 @@ class PlanRequest(BaseModel):
     tz: str | None = Field(default=None, max_length=64)
     depart_after: datetime | None = None
     exam_mode: bool = False
+
+
+class RoutesRequest(PlanRequest):
+    # Name to look for ("starbucks"), or "coffee" for any coffee shop. Leave out for no stop.
+    coffee: str | None = Field(default=None, max_length=60)
+    coffee_min: int = Field(default=10, ge=3, le=60)
 
 
 class DayLeg(BaseModel):
@@ -258,7 +269,21 @@ def login_user(request: LoginRequest, db: Session = Depends(database.get_db)):
     }
 
 
-# The demo runs the real planner on generated buses, with no sign-in and no API keys spent.
+# The demo runs the real planner with no sign-in and no API keys spent: on TransLink's timetable
+# during the day, and on simulated buses overnight or when the timetable isn't loaded.
+
+async def demo_transit():
+    tt = await routes_service.store.get()
+    if tt and 6 <= datetime.now(tt.tz).hour < 22:
+        return ScheduleTransit(tt)
+    return DemoTransit
+
+
+async def _routes(provider, body: RoutesRequest, buffer_min: int, pace: str) -> dict:
+    return await routes_service.compare(provider, routes_service.Request(
+        body.origin.model_dump(), body.destination.model_dump(), _aware(body.arrive_by), _aware(body.depart_after),
+        buffer_min, pace, datetime.now(timezone.utc), body.exam_mode), body.coffee, body.coffee_min)
+
 
 @app.get("/demo/places")
 def demo_places():
@@ -269,11 +294,20 @@ def demo_places():
 async def demo_plan(body: PlanRequest, request: Request):
     demo_limiter.check(request.client.host if request.client else "anon")
     return await build_plan(
-        DemoTransit, body.origin.model_dump(), body.destination.model_dump(), _aware(body.arrive_by),
+        await demo_transit(), body.origin.model_dump(), body.destination.model_dump(), _aware(body.arrive_by),
         body.target_label, _stop_dict(body.board_stop), _stop_dict(body.alight_stop),
         buffer_min=5 if body.buffer_min is None else body.buffer_min, pace=body.walk_pace or "normal",
         tz=_tz(body.tz), depart_after=_aware(body.depart_after), robust=body.exam_mode,
     )
+
+
+@app.post("/demo/routes")
+async def demo_routes(body: RoutesRequest, request: Request):
+    demo_limiter.check(request.client.host if request.client else "anon")
+    provider = await demo_transit()
+    if provider is DemoTransit:  # real routes next to simulated buses would contradict each other
+        return {"available": False, "routes": [], "coffee": None}
+    return await _routes(provider, body, 5 if body.buffer_min is None else body.buffer_min, body.walk_pace or "normal")
 
 
 def _legs(body: DayPlanRequest) -> list[dict]:
@@ -285,7 +319,7 @@ def _legs(body: DayPlanRequest) -> list[dict]:
 @app.post("/demo/plan/day")
 async def demo_plan_day(body: DayPlanRequest, request: Request):
     demo_limiter.check(request.client.host if request.client else "anon")
-    return {"legs": await plan_day(DemoTransit, _legs(body), 5 if body.buffer_min is None else body.buffer_min,
+    return {"legs": await plan_day(await demo_transit(), _legs(body), 5 if body.buffer_min is None else body.buffer_min,
                                    body.walk_pace or "normal", _tz(body.tz))}
 
 
@@ -307,7 +341,7 @@ def features():
 
 @app.get("/demo/stops/nearby")
 async def demo_stops(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180)):
-    return {"stops": await DemoTransit.nearby_stops(lat, lon, 800)}
+    return {"stops": await (await demo_transit()).nearby_stops(lat, lon, 800)}
 
 
 # ---------- Signed in ----------
@@ -381,6 +415,17 @@ async def plan(
         pace=body.walk_pace or prefs.walk_pace, tz=_tz(body.tz),
         depart_after=_aware(body.depart_after), robust=body.exam_mode,
     )
+
+
+@app.post("/routes")
+async def routes(
+    body: RoutesRequest,
+    user: models.User = Depends(get_current_user), db: Session = Depends(database.get_db),
+):
+    """Different ways to make the trip, transfers included, and what a coffee stop adds to it."""
+    prefs = _prefs(db, user)
+    return await _routes(TransitService, body, prefs.buffer_min if body.buffer_min is None else body.buffer_min,
+                         body.walk_pace or prefs.walk_pace)
 
 
 @app.post("/plan/day")

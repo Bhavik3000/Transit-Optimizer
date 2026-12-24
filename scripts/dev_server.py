@@ -21,6 +21,8 @@ os.chdir(ROOT)
 os.environ.setdefault("GEMINIAI_API_KEY", "dev-not-used")
 os.environ.setdefault("TRANSITLAND_API_KEY", "dev-not-used")
 os.environ.setdefault("SESSION_SECRET", "dev-only-secret-dev-only-secret-dev-only")
+# Transfers and coffee stops need the timetable: run scripts/build_timetable.py once to get data/timetable.npz.
+os.environ.setdefault("TIMETABLE_URL", "")
 os.environ.setdefault("DATABASE_URL", "sqlite:///./dev.db")
 
 from cryptography.hazmat.primitives.asymmetric import ec  # noqa: E402

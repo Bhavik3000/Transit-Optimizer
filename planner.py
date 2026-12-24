@@ -55,9 +55,17 @@ class Departure:
 
 @dataclass
 class Leg:
-    kind: str  # walk | wait | ride
+    kind: str  # walk | wait | ride | errand
     minutes: float
     label: str
+    # Filled in for trips found in the timetable, where every step has its own times and places.
+    start_at: datetime | None = None
+    end_at: datetime | None = None
+    route: str | None = None
+    headsign: str | None = None
+    from_place: dict | None = None  # {name, lat, lon}
+    to_place: dict | None = None
+    next_at: datetime | None = None  # the next departure, if you miss this connection
 
 
 @dataclass
@@ -75,6 +83,9 @@ class Option:
     ride_min: float
     ride_estimated: bool
     legs: list[Leg] = field(default_factory=list)
+    transfers: int = 0
+    via: str = ""       # every line used, in order: "Expo Line → R4"
+    walk_min: float = 0.0
 
 
 @dataclass
@@ -140,6 +151,19 @@ def _round_down_minute(dt: datetime) -> datetime:
     return dt.replace(second=0, microsecond=0)
 
 
+def rate(leave_at: datetime, arrive_at: datetime, now: datetime, arrive_by: datetime | None,
+         buffer_min: float) -> tuple[str, float | None]:
+    """(status, minutes to spare) for a trip."""
+    slack = None if arrive_by is None else (arrive_by - arrive_at).total_seconds() / 60
+    if leave_at < _round_down_minute(now):
+        return Status.MISSED, slack
+    if slack is None:
+        return Status.FREE, None
+    if slack < 0:
+        return Status.LATE, slack
+    return (Status.TIGHT if slack < buffer_min else Status.COMFORTABLE), slack
+
+
 def build_options(
     departures: list[Departure],
     now: datetime,
@@ -166,19 +190,7 @@ def build_options(
             dep.depart_at + timedelta(minutes=ride + walk_from_stop_min)
         )
 
-        if leave_at < _round_down_minute(now):
-            status = Status.MISSED
-            slack = None if arrive_by is None else (arrive_by - arrive_at).total_seconds() / 60
-        elif arrive_by is None:
-            status, slack = Status.FREE, None
-        else:
-            slack = (arrive_by - arrive_at).total_seconds() / 60
-            if slack < 0:
-                status = Status.LATE
-            elif slack < buffer_min:
-                status = Status.TIGHT
-            else:
-                status = Status.COMFORTABLE
+        status, slack = rate(leave_at, arrive_at, now, arrive_by, buffer_min)
 
         legs = [
             Leg("walk", round(walk_to_stop_min, 1), f"Walk to {stop_name}"),
@@ -200,6 +212,8 @@ def build_options(
             ride_min=round(ride, 1),
             ride_estimated=ride_estimated,
             legs=legs,
+            via=dep.route,
+            walk_min=round(walk_to_stop_min + walk_from_stop_min, 1),
         ))
     return options
 
@@ -300,6 +314,9 @@ def summarize(recommended: Option | None, if_missed: Option | None, arrive_by: d
             tail += f": about {math.ceil(late)} min late{what}. This is the earliest bus you can still catch"
         elif recommended.slack_min is not None:
             tail += f", {math.floor(recommended.slack_min)} min before {fmt(arrive_by)}{what}"
+    if recommended.transfers:
+        rides = [leg for leg in recommended.legs if leg.kind == "ride"]
+        head += "".join(f", then the {leg.route} at {fmt(leg.start_at)}" for leg in rides[1:])
     sentence = head + tail + "."
     if if_missed is not None:
         sentence += f" If you miss it, the next {if_missed.route} gets you there about {fmt(if_missed.arrive_at)}"
@@ -313,6 +330,9 @@ def serialize(option: Option | None) -> dict | None:
     if option is None:
         return None
     data = asdict(option)
-    for key in ("leave_at", "depart_at", "arrive_at"):
-        data[key] = data[key].isoformat()
+    for part, keys in ((data, ("leave_at", "depart_at", "arrive_at")),
+                       *((leg, ("start_at", "end_at", "next_at")) for leg in data["legs"])):
+        for key in keys:
+            if part[key] is not None:
+                part[key] = part[key].isoformat()
     return data

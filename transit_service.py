@@ -188,6 +188,27 @@ class TransitService:
 
         return await _departures_cache.get_or_fetch(key, fetch)
 
+    @classmethod
+    async def delay_at(cls, place: dict, route: str, scheduled: datetime) -> int | None:
+        """Seconds a timetabled bus is running late at a stop, or None if it isn't tracked live.
+
+        The timetable and Transitland number stops and trips differently, so the
+        bus is recognised by place, line and scheduled time. Never raises: a trip
+        without live data is still a good trip.
+        """
+        try:
+            stops = await cls.nearby_stops(place["lat"], place["lon"], 100)
+            same = [s for s in stops if s["name"] == place["name"]] or stops[:1]
+            if not same:
+                return None
+            for d in await cls.departures(same[0]["id"]):
+                planned = d.depart_at - timedelta(minutes=d.delay_min)
+                if d.realtime and d.route.lstrip("0") == route and abs((planned - scheduled).total_seconds()) <= 90:
+                    return round((d.depart_at - scheduled).total_seconds())
+        except HTTPException:
+            pass
+        return None
+
     # Kept for the chat endpoint: a short, readable list of the next buses.
     @classmethod
     async def get_next_buses(cls, stop_id: str) -> dict:

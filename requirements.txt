@@ -57,3 +57,4 @@ websockets==16.0
 icalendar==7.3.3
 recurring-ical-events==3.10.3
 python-dateutil==4.0.0
+numpy==2.5.5
