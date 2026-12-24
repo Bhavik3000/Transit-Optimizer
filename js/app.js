@@ -161,7 +161,7 @@ function initGoogle() {
   const init = () => {
     google.accounts.id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: onGoogleCredential });
     google.accounts.id.renderButton($("google-btn"), {
-      theme: matchMedia("(prefers-color-scheme: dark)").matches ? "filled_black" : "outline",
+      theme: document.documentElement.dataset.theme === "light" ? "outline" : "filled_black",
       size: "large", shape: "pill", text: "continue_with", width: 240,
     });
   };
